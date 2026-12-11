@@ -54,3 +54,4 @@ Update it whenever something operational changes.
 | [0001-mvp-lite](stages/0001-mvp-lite/task.md) | MVP Lite PoC: monorepo, backend, web UI, Android app on a real device | done | 2026-12-11 |
 | [0002-theming-auth-patterns](stages/0002-theming-auth-patterns/task.md) | Light/dark theming (both clients), gluestack pattern auth screens, forgot-password flow | done | 2026-12-11 |
 | [0003-settings-pattern-auth-header](stages/0003-settings-pattern-auth-header/task.md) | gluestack Settings pattern (mobile), language/theme header on auth screens (web + mobile) | done | 2026-12-11 |
+| [0004-food-nutrition-pattern](stages/0004-food-nutrition-pattern/task.md) | Food tab rebuilt on the gluestack "Nutrition log" reference (reconstructed from the live preview; sample data; old CRUD removed) | done | 2026-12-11 |

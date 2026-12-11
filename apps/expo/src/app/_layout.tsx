@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Stack, ThemeProvider } from "expo-router";
 import * as SplashScreen from "expo-splash-screen";
+import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { StatusBar } from "expo-status-bar";
 import { useEffect } from "react";
 import "@/global.css";
@@ -37,22 +38,24 @@ export default function RootLayout() {
   if (!ready || !themeReady) return null;
 
   return (
-    <ThemeProvider value={navTheme}>
-      <GluestackUIProvider mode={mode}>
-        <QueryClientProvider client={queryClient}>
-          <LocaleProvider>
-            <StatusBar style="auto" />
-            <Stack screenOptions={{ headerShown: false }}>
-              <Stack.Protected guard={!!user}>
-                <Stack.Screen name="(tabs)" />
-              </Stack.Protected>
-              <Stack.Protected guard={!user}>
-                <Stack.Screen name="(auth)" />
-              </Stack.Protected>
-            </Stack>
-          </LocaleProvider>
-        </QueryClientProvider>
-      </GluestackUIProvider>
-    </ThemeProvider>
+    <GestureHandlerRootView>
+      <ThemeProvider value={navTheme}>
+        <GluestackUIProvider mode={mode}>
+          <QueryClientProvider client={queryClient}>
+            <LocaleProvider>
+              <StatusBar style="auto" />
+              <Stack screenOptions={{ headerShown: false }}>
+                <Stack.Protected guard={!!user}>
+                  <Stack.Screen name="(tabs)" />
+                </Stack.Protected>
+                <Stack.Protected guard={!user}>
+                  <Stack.Screen name="(auth)" />
+                </Stack.Protected>
+              </Stack>
+            </LocaleProvider>
+          </QueryClientProvider>
+        </GluestackUIProvider>
+      </ThemeProvider>
+    </GestureHandlerRootView>
   );
 }
