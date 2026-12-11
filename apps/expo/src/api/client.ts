@@ -76,6 +76,21 @@ export const api = {
   logout: (token: string) =>
     request<{ ok: boolean }>("/api/auth/logout", { method: "POST", token }),
 
+  forgotPassword: (email: string) =>
+    request<{ ok: boolean; devResetUrl?: string }>(
+      "/api/auth/forgot-password",
+      {
+        method: "POST",
+        body: { email },
+      },
+    ),
+
+  resetPassword: (token: string, password: string) =>
+    request<{ ok: boolean }>("/api/auth/reset-password", {
+      method: "POST",
+      body: { token, password },
+    }),
+
   me: (token: string) => request<{ user: SafeUser }>("/api/me", { token }),
 
   setLocale: (locale: "ru" | "en", token: string) =>

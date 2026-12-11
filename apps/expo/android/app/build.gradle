@@ -19,9 +19,6 @@ react {
     // works correctly with Expo projects.
     cliFile = new File(["node", "--print", "require.resolve('@expo/cli', { paths: [require.resolve('expo/package.json')] })"].execute(null, rootDir).text.trim())
     bundleCommand = "export:embed"
-    // Skip the SSR/API-routes server export: the mobile app has no server routes,
-    // and with web.output=server the step crashes in react-native-css (NativeWind) under Node.
-    extraPackagerArgs = ["--skip-server"]
 
     /* Folders */
      //   The root of your project, i.e. where "package.json" lives. Default is '../..'

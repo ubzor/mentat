@@ -68,6 +68,9 @@ export default function LoginPage() {
               autoComplete="current-password"
             />
           </div>
+          <div className="auth-forgot">
+            <a href="/forgot-password">{t("forgot_password")}</a>
+          </div>
           <div className="auth-error">{error ?? ""}</div>
           <button className="primary" type="submit" disabled={busy}>
             {busy ? t("loading") : t("login_cta")}

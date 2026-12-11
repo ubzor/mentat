@@ -111,6 +111,26 @@ export const foodEntries = sqliteTable(
   ],
 );
 
+export const passwordResets = sqliteTable(
+  "password_resets",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    /** opaque random token, matched by exact value */
+    token: text("token").notNull().unique(),
+    /** when the link stops working (integer ms since epoch) */
+    expiresAt: integer("expires_at", { mode: "timestamp_ms" }).notNull(),
+    /** set once the token has been used */
+    usedAt: integer("used_at", { mode: "timestamp_ms" }),
+    createdAt: text("created_at")
+      .notNull()
+      .default(now),
+  },
+  (table) => [index("password_resets_user_id_idx").on(table.userId)],
+);
+
 export type User = typeof users.$inferSelect;
 export type NewUser = typeof users.$inferInsert;
 export type Session = typeof sessions.$inferSelect;
@@ -121,5 +141,7 @@ export type MoneyEntry = typeof moneyEntries.$inferSelect;
 export type NewMoneyEntry = typeof moneyEntries.$inferInsert;
 export type FoodEntry = typeof foodEntries.$inferSelect;
 export type NewFoodEntry = typeof foodEntries.$inferInsert;
+export type PasswordReset = typeof passwordResets.$inferSelect;
+export type NewPasswordReset = typeof passwordResets.$inferInsert;
 
 export type MoneyType = MoneyEntry["type"];

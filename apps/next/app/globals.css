@@ -1,4 +1,6 @@
+/* Light palette (base). */
 :root {
+  color-scheme: light;
   --bg: #f6f7f9;
   --surface: #ffffff;
   --border: #e3e6ea;
@@ -8,6 +10,45 @@
   --accent-text: #ffffff;
   --danger: #dc2626;
   --success: #16a34a;
+  --radius: 12px;
+}
+
+/* Dark palette — applied when the browser prefers dark and the user has not
+   made an explicit choice (no data-theme attribute on <html>). The values
+   mirror the mobile app's dark tokens (apps/expo/src/global.css). */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) {
+    color-scheme: dark;
+    --bg: #0a0a0a;
+    --surface: #171717;
+    --border: #2e2e2e;
+    --text: #fafafa;
+    --muted: #a1a1a1;
+    --accent: #2563eb;
+    --accent-text: #ffffff;
+    --danger: #f87171;
+    --success: #4ade80;
+    --radius: 12px;
+  }
+}
+
+/* Explicit user choice (set by the topbar toggle via localStorage) wins over
+   the media query thanks to higher specificity. */
+html[data-theme="light"] {
+  color-scheme: light;
+}
+
+html[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #0a0a0a;
+  --surface: #171717;
+  --border: #2e2e2e;
+  --text: #fafafa;
+  --muted: #a1a1a1;
+  --accent: #2563eb;
+  --accent-text: #ffffff;
+  --danger: #f87171;
+  --success: #4ade80;
   --radius: 12px;
 }
 
@@ -392,6 +433,41 @@ button.ghost:hover {
   font-size: 12px;
   color: var(--muted);
   text-align: center;
+}
+
+.auth-forgot {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: -4px;
+  font-size: 13px;
+}
+
+.auth-forgot a {
+  color: var(--accent);
+  text-decoration: none;
+}
+
+.auth-forgot a:hover {
+  text-decoration: underline;
+}
+
+.auth-sent-body {
+  margin: 0 0 12px;
+  font-size: 14px;
+  line-height: 20px;
+  color: var(--muted);
+}
+
+.auth-sent-body b {
+  color: var(--text);
+}
+
+.auth-dev-link {
+  display: block;
+  margin-bottom: 12px;
+  font-size: 12px;
+  word-break: break-all;
+  color: var(--accent);
 }
 
 .center {

@@ -52,3 +52,4 @@ Update it whenever something operational changes.
 | Stage | Title | Status | Completed |
 |---|---|---|---|
 | [0001-mvp-lite](stages/0001-mvp-lite/task.md) | MVP Lite PoC: monorepo, backend, web UI, Android app on a real device | done | 2026-12-11 |
+| [0002-theming-auth-patterns](stages/0002-theming-auth-patterns/task.md) | Light/dark theming (both clients), gluestack pattern auth screens, forgot-password flow | done | 2026-12-11 |

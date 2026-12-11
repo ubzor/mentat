@@ -8,6 +8,7 @@ import { startSyncWatcher } from "@/data/sync";
 import { GluestackUIProvider } from "@/components/ui/gluestack-ui-provider";
 import { LocaleProvider } from "@/i18n";
 import { loadAuth, useAuth } from "@/store/auth";
+import { loadTheme, useTheme } from "@/store/theme";
 
 const queryClient = new QueryClient({
   defaultOptions: { queries: { retry: 0, staleTime: 0 } },
@@ -17,21 +18,23 @@ SplashScreen.preventAutoHideAsync().catch(() => {});
 
 export default function RootLayout() {
   const { user, ready } = useAuth();
+  const { mode, ready: themeReady } = useTheme();
 
   useEffect(() => {
     loadAuth();
+    loadTheme();
   }, []);
 
   useEffect(() => {
-    if (!ready) return;
+    if (!ready || !themeReady) return;
     SplashScreen.hideAsync().catch(() => {});
     return startSyncWatcher();
-  }, [ready]);
+  }, [ready, themeReady]);
 
-  if (!ready) return null;
+  if (!ready || !themeReady) return null;
 
   return (
-    <GluestackUIProvider>
+    <GluestackUIProvider mode={mode}>
       <QueryClientProvider client={queryClient}>
         <LocaleProvider>
           <StatusBar style="auto" />
