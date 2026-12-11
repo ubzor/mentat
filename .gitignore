@@ -20,6 +20,10 @@ apps/expo/android/.kotlin/
 *.apk
 *.aab
 
+# ── Agent skills (npx skills, vendored) ───────────────────────────
+# Tracked via skills-lock.json; restore with: npx skills install
+.agents/skills/
+
 # ── Caches / build state / logs ─────────────────────────────────
 .turbo/
 *.tsbuildinfo
