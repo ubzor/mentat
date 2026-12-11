@@ -55,3 +55,4 @@ Update it whenever something operational changes.
 | [0002-theming-auth-patterns](stages/0002-theming-auth-patterns/task.md) | Light/dark theming (both clients), gluestack pattern auth screens, forgot-password flow | done | 2026-12-11 |
 | [0003-settings-pattern-auth-header](stages/0003-settings-pattern-auth-header/task.md) | gluestack Settings pattern (mobile), language/theme header on auth screens (web + mobile) | done | 2026-12-11 |
 | [0004-food-nutrition-pattern](stages/0004-food-nutrition-pattern/task.md) | Food tab rebuilt on the gluestack "Nutrition log" reference (reconstructed from the live preview; sample data; old CRUD removed) | done | 2026-12-11 |
+| [0005-money-transaction-pattern](stages/0005-money-transaction-pattern/task.md) | Money tab rebuilt on the gluestack "Transaction history" reference (reconstructed from the live preview; sample data; old CRUD removed) | done | 2026-12-12 |
