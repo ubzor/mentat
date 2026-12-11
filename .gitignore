@@ -1,0 +1,31 @@
+# ── Dependencies ────────────────────────────────────────────────
+node_modules/
+
+# ── Environment (machine-specific / secrets) ────────────────────
+# apps/next/.env.example stays committed (template without secrets)
+.env
+.env.local
+.env.*.local
+
+# ── Next.js (apps/next) ─────────────────────────────────────────
+apps/next/.next/
+# local SQLite database (mentat.db)
+apps/next/data/
+
+# ── Expo / React Native (apps/expo) ─────────────────────────────
+apps/expo/.expo/
+apps/expo/android/.kotlin/
+# (android/app/build, .cxx, .gradle, local.properties — covered by
+#  the prebuild-generated apps/expo/android/.gitignore)
+*.apk
+*.aab
+
+# ── Caches / build state / logs ─────────────────────────────────
+.turbo/
+*.tsbuildinfo
+*.log
+
+# ── OS / editors ────────────────────────────────────────────────
+.DS_Store
+.idea/
+.vscode/

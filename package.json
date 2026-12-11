@@ -1,0 +1,19 @@
+{
+  "name": "mentat",
+  "version": "0.0.0",
+  "private": true,
+  "packageManager": "pnpm@10.28.2",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "dev": "turbo run dev",
+    "build": "turbo run build",
+    "typecheck": "turbo run typecheck",
+    "db:generate": "pnpm --filter @mentat/db db:generate"
+  },
+  "devDependencies": {
+    "turbo": "^2.11.14",
+    "typescript": "^5.9.0"
+  }
+}

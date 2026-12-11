@@ -1,0 +1,158 @@
+import { and, eq, inArray } from "drizzle-orm";
+import { z } from "zod";
+import { foodEntries, moneyEntries, tasks } from "@mentat/db";
+import { getAuthedUser } from "@/lib/auth";
+import { db } from "@/lib/db";
+import type { FoodEntry, MoneyEntry, Task } from "@mentat/db";
+
+export const runtime = "nodejs";
+
+const taskRow = z.object({
+  id: z.string(),
+  userId: z.string(),
+  title: z.string(),
+  note: z.string().nullable(),
+  date: z.string().nullable(),
+  done: z.boolean(),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+});
+
+const moneyRow = z.object({
+  id: z.string(),
+  userId: z.string(),
+  title: z.string(),
+  amountCents: z.number().int(),
+  type: z.enum(["expense", "purchase", "income"]),
+  date: z.string(),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+});
+
+const foodRow = z.object({
+  id: z.string(),
+  userId: z.string(),
+  title: z.string(),
+  kcal: z.number().int(),
+  protein: z.number().nullable(),
+  fat: z.number().nullable(),
+  carbs: z.number().nullable(),
+  eatenAt: z.string(),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+});
+
+const Body = z.object({
+  upserts: z
+    .object({
+      tasks: z.array(taskRow).default([]),
+      money: z.array(moneyRow).default([]),
+      food: z.array(foodRow).default([]),
+    })
+    .default({ tasks: [], money: [], food: [] }),
+  deletes: z
+    .object({
+      tasks: z.array(z.string()).default([]),
+      money: z.array(z.string()).default([]),
+      food: z.array(z.string()).default([]),
+    })
+    .default({ tasks: [], money: [], food: [] }),
+});
+
+/**
+ * Last-write-wins push endpoint for the offline-first mobile client.
+ * Rows with a foreign userId are ignored; existing rows are replaced
+ * only when the incoming `updatedAt` is not older.
+ */
+export async function PUT(req: Request) {
+  const user = await getAuthedUser(req);
+  if (!user) {
+    return Response.json({ error: "unauthorized" }, { status: 401 });
+  }
+
+  const raw = await req.json().catch(() => null);
+  const parsed = Body.safeParse(raw);
+  if (!parsed.success) {
+    return Response.json({ error: "invalid_body" }, { status: 400 });
+  }
+  const { upserts, deletes } = parsed.data;
+
+  const d = await db();
+  const applied = { tasks: 0, money: 0, food: 0, deleted: 0 };
+
+  for (const row of upserts.tasks) {
+    if (row.userId !== user.id) continue;
+    const existing = await d.select().from(tasks).where(eq(tasks.id, row.id)).get();
+    if (!existing) {
+      await d.insert(tasks).values(row as Task).run();
+    } else if (existing.updatedAt <= row.updatedAt) {
+      await d.update(tasks).set(row as Task).where(eq(tasks.id, row.id)).run();
+    }
+    applied.tasks++;
+  }
+  for (const row of upserts.money) {
+    if (row.userId !== user.id) continue;
+    const existing = await d
+      .select()
+      .from(moneyEntries)
+      .where(eq(moneyEntries.id, row.id))
+      .get();
+    if (!existing) {
+      await d.insert(moneyEntries).values(row as MoneyEntry).run();
+    } else if (existing.updatedAt <= row.updatedAt) {
+      await d
+        .update(moneyEntries)
+        .set(row as MoneyEntry)
+        .where(eq(moneyEntries.id, row.id))
+        .run();
+    }
+    applied.money++;
+  }
+  for (const row of upserts.food) {
+    if (row.userId !== user.id) continue;
+    const existing = await d
+      .select()
+      .from(foodEntries)
+      .where(eq(foodEntries.id, row.id))
+      .get();
+    if (!existing) {
+      await d.insert(foodEntries).values(row as FoodEntry).run();
+    } else if (existing.updatedAt <= row.updatedAt) {
+      await d
+        .update(foodEntries)
+        .set(row as FoodEntry)
+        .where(eq(foodEntries.id, row.id))
+        .run();
+    }
+    applied.food++;
+  }
+
+  if (deletes.tasks.length) {
+    const res = await d
+      .delete(tasks)
+      .where(and(inArray(tasks.id, deletes.tasks), eq(tasks.userId, user.id)))
+      .returning()
+      .all();
+    applied.deleted += res.length;
+  }
+  if (deletes.money.length) {
+    const res = await d
+      .delete(moneyEntries)
+      .where(
+        and(inArray(moneyEntries.id, deletes.money), eq(moneyEntries.userId, user.id)),
+      )
+      .returning()
+      .all();
+    applied.deleted += res.length;
+  }
+  if (deletes.food.length) {
+    const res = await d
+      .delete(foodEntries)
+      .where(and(inArray(foodEntries.id, deletes.food), eq(foodEntries.userId, user.id)))
+      .returning()
+      .all();
+    applied.deleted += res.length;
+  }
+
+  return Response.json({ ok: true, applied });
+}

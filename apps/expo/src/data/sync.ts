@@ -1,0 +1,108 @@
+import { eq } from "drizzle-orm";
+import NetInfo from "@react-native-community/netinfo";
+import { api, type SyncPayload } from "@/api/client";
+import { getDb } from "@/db";
+import { foodEntries, moneyEntries, outbox, tasks } from "@/db/schema-client";
+import { useAuth } from "@/store/auth";
+
+/**
+ * Offline-first sync (last-write-wins):
+ *  1. push all queued outbox ops to the server (PUT /api/sync),
+ *  2. pull the full state from the server (GET /api/sync/all)
+ *     and replace the local tables.
+ *
+ * If the push fails (offline), the outbox is kept for the next attempt.
+ */
+
+let syncing = false;
+let listeners = new Set<() => void>();
+
+/** Subscribe to "data changed" notifications (for list refresh). */
+export function onDataChanged(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
+
+function notify(): void {
+  listeners.forEach((l) => l());
+}
+
+async function isOnline(): Promise<boolean> {
+  const state = await NetInfo.fetch().catch(() => null);
+  return !!state && state.isConnected === true;
+}
+
+export async function syncNow(): Promise<boolean> {
+  const { user, token } = useAuth.getState();
+  if (!user || !token || syncing) return false;
+  syncing = true;
+  try {
+    const d = getDb();
+
+    // 1. Push local changes.
+    const ops = d.select().from(outbox).all();
+    if (ops.length > 0) {
+      const payload: SyncPayload = {
+        upserts: { tasks: [], money: [], food: [] },
+        deletes: { tasks: [], money: [], food: [] },
+      };
+      for (const op of ops) {
+        if (op.op === "upsert" && op.payload) {
+          const row = JSON.parse(op.payload);
+          if (op.table === "tasks") payload.upserts.tasks.push(row);
+          else if (op.table === "money") payload.upserts.money.push(row);
+          else payload.upserts.food.push(row);
+        } else if (op.op === "delete" && op.rowId) {
+          if (op.table === "tasks") payload.deletes.tasks.push(op.rowId);
+          else if (op.table === "money") payload.deletes.money.push(op.rowId);
+          else payload.deletes.food.push(op.rowId);
+        }
+      }
+      await api.sync(payload, token);
+      const ids = ops.map((o) => o.id);
+      for (const id of ids) {
+        d.delete(outbox).where(eq(outbox.id, id)).run();
+      }
+    }
+
+    // 2. Pull server state and replace local tables.
+    const data = await api.syncAll(token);
+    d.delete(tasks).where(eq(tasks.userId, user.id)).run();
+    d.delete(moneyEntries).where(eq(moneyEntries.userId, user.id)).run();
+    d.delete(foodEntries).where(eq(foodEntries.userId, user.id)).run();
+    for (const row of data.tasks) d.insert(tasks).values(row).run();
+    for (const row of data.money) d.insert(moneyEntries).values(row).run();
+    for (const row of data.food) d.insert(foodEntries).values(row).run();
+
+    notify();
+    return true;
+  } catch {
+    // Offline or server error: keep the outbox, retry later.
+    return false;
+  } finally {
+    syncing = false;
+  }
+}
+
+/**
+ * Starts the sync listeners: on network change (when back online) and
+ * periodically while signed in. Call once from the root layout.
+ */
+export function startSyncWatcher(): () => void {
+  const unsubscribe = NetInfo.addEventListener((state) => {
+    if (state.isConnected) {
+      syncNow();
+    }
+  });
+  const interval = setInterval(() => {
+    if (useAuth.getState().token) {
+      syncNow();
+    }
+  }, 30_000);
+  return () => {
+    unsubscribe();
+    clearInterval(interval);
+  };
+}
+
+export { isOnline };

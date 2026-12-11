@@ -1,0 +1,54 @@
+# Mentat — Project Documentation
+
+Mentat is a personal life-tracker (MVP Lite): tasks, money, food, with AI-assisted
+text/voice input. Two clients (web + Android) share one backend and one schema.
+
+All documentation is written in **English**.
+
+## Repository layout
+
+```
+mentat/
+├── apps/
+│   ├── next/          # Next.js: web UI + Hono API (auth, CRUD, AI, sync)
+│   └── expo/          # Expo / React Native: Android app (offline-first)
+├── packages/
+│   ├── db/            # shared Drizzle/SQLite schema, Zod schemas, UUIDv7
+│   ├── ai/            # Vercel AI SDK: phrase parsing, transcription
+│   └── tsconfig/      # shared TypeScript config
+└── docs/              # this folder
+```
+
+## Stage-based workflow
+
+All work is tracked as **stages** in `docs/stages/`. One folder per stage,
+named `NNNN-short-slug` (zero-padded 4-digit number, English slug):
+
+```
+docs/stages/
+├── _template/          # copy this folder to create a new stage
+│   ├── task.md         # 1. goal, scope, plan — written BEFORE starting
+│   ├── log.md          # 2. live execution log — updated while working
+│   └── summary.md      # 3. final report — how exactly what was done
+└── 0001-mvp-lite/
+```
+
+The cycle:
+
+1. **Plan** — copy `_template` → `NNNN-slug`, fill in `task.md` (goal / scope /
+   plan / acceptance criteria). Register the stage in the index below with
+   status `in progress`.
+2. **Execute** — work the stage. Keep `log.md` current: what was done, key
+   decisions, gotchas. Factual and reproducible: commands, file paths, versions.
+3. **Report** — write `summary.md` (what was done and how, verification,
+   hand-offs). Set the stage status to `done` in the index.
+
+`OPS.md` (next to this file) is the **living operations runbook**: how to run
+the backend, rebuild the APK, environment variables, toolchain locations.
+Update it whenever something operational changes.
+
+## Stage index
+
+| Stage | Title | Status | Completed |
+|---|---|---|---|
+| [0001-mvp-lite](stages/0001-mvp-lite/task.md) | MVP Lite PoC: monorepo, backend, web UI, Android app on a real device | done | 2026-12-11 |

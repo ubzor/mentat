@@ -1,0 +1,11 @@
+packages:
+  - "apps/*"
+  - "packages/*"
+
+onlyBuiltDependencies:
+  - esbuild
+  - better-sqlite3
+
+# react-native-css (gluestack v5 / NativeWind v5) breaks with lightningcss >= 1.31
+overrides:
+  lightningcss: 1.30.1

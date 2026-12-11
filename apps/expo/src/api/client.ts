@@ -1,0 +1,114 @@
+import { SERVER_URL } from "@/config";
+import type { ParsedAction } from "@mentat/ai";
+import type { FoodEntry, MoneyEntry, Task, User } from "@mentat/db";
+
+export interface SafeUser {
+  id: string;
+  email: string;
+  name: string;
+  locale: "ru" | "en";
+}
+
+export interface AuthResponse {
+  user: SafeUser;
+  token: string;
+}
+
+export interface SyncData {
+  tasks: Task[];
+  money: MoneyEntry[];
+  food: FoodEntry[];
+}
+
+export interface SyncPayload {
+  upserts: {
+    tasks: Task[];
+    money: MoneyEntry[];
+    food: FoodEntry[];
+  };
+  deletes: {
+    tasks: string[];
+    money: string[];
+    food: string[];
+  };
+}
+
+export class ApiError extends Error {
+  constructor(
+    public status: number,
+    public body: unknown,
+  ) {
+    super(`API ${status}`);
+    this.name = "ApiError";
+  }
+}
+
+async function request<T>(
+  path: string,
+  init: { method?: string; body?: unknown; token?: string | null } = {},
+): Promise<T> {
+  const res = await fetch(SERVER_URL + path, {
+    method: init.method ?? "GET",
+    headers: {
+      "Content-Type": "application/json",
+      ...(init.token ? { Authorization: `Bearer ${init.token}` } : {}),
+    },
+    body: init.body !== undefined ? JSON.stringify(init.body) : undefined,
+  });
+  const data: unknown = await res.json().catch(() => ({}));
+  if (!res.ok) throw new ApiError(res.status, data);
+  return data as T;
+}
+
+export const api = {
+  login: (email: string, password: string) =>
+    request<AuthResponse>("/api/auth/login", {
+      method: "POST",
+      body: { email, password },
+    }),
+
+  register: (name: string, email: string, password: string) =>
+    request<AuthResponse>("/api/auth/register", {
+      method: "POST",
+      body: { name, email, password },
+    }),
+
+  logout: (token: string) =>
+    request<{ ok: boolean }>("/api/auth/logout", { method: "POST", token }),
+
+  me: (token: string) => request<{ user: SafeUser }>("/api/me", { token }),
+
+  setLocale: (locale: "ru" | "en", token: string) =>
+    request<{ user: SafeUser }>("/api/me", {
+      method: "PATCH",
+      body: { locale },
+      token,
+    }),
+
+  syncAll: (token: string) => request<SyncData>("/api/sync/all", { token }),
+
+  sync: (payload: SyncPayload, token: string) =>
+    request<{ ok: boolean; applied: Record<string, number> }>("/api/sync", {
+      method: "PUT",
+      body: payload,
+      token,
+    }),
+
+  aiParse: (text: string, token: string) =>
+    request<{ actions: ParsedAction[] }>("/api/ai/parse", {
+      method: "POST",
+      body: { text },
+      token,
+    }),
+
+  aiTranscribe: (audioBase64: string, mimeType: string, token: string) =>
+    request<{ text: string }>("/api/ai/transcribe", {
+      method: "POST",
+      body: { audio: audioBase64, mimeType },
+      token,
+    }),
+};
+
+/** Re-exported so app code does not depend on @mentat/ai directly. */
+export type { ParsedAction } from "@mentat/ai";
+export type { User };
