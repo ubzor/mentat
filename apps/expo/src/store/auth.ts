@@ -39,10 +39,13 @@ export async function loadAuth(): Promise<boolean> {
   try {
     const { user } = await api.me(token);
     useAuth.getState().setUser(user, token);
+    // Always release the splash, whatever the outcome (see the !token branch).
+    useAuth.getState().markReady();
     return true;
   } catch {
     await SecureStore.deleteItemAsync(TOKEN_KEY).catch(() => {});
     useAuth.getState().setUser(null, null);
+    useAuth.getState().markReady();
     return false;
   }
 }

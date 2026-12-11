@@ -8,12 +8,12 @@ import {
   Text,
   TextInput,
   View,
-  useColorScheme,
   useWindowDimensions,
   type TextInputProps,
   type StyleProp,
   type ViewStyle,
 } from 'react-native';
+import { useAppScheme } from '@/store/theme';
 import Animated, {
   Easing,
   Extrapolation,
@@ -100,7 +100,7 @@ export type Actions = {
   signIn?: () => void;
   back?: () => void;
 };
-type Props = { data?: Data; on?: Actions; chrome?: { tabBar?: boolean } };
+type Props = { data?: Data; on?: Actions; /** Extra top-bar controls (rendered right of the brand mark). */ header?: ReactNode; chrome?: { tabBar?: boolean } };
 
 const SAMPLE: Data = { name: '', email: '', password: '' };
 
@@ -113,7 +113,7 @@ const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 function usePalette() {
   // React Native's hook respects Appearance.setColorScheme() (what the app's
   // theme store drives), same source as NativeWind's dark: classes.
-  const dark = useColorScheme() === 'dark';
+  const dark = useAppScheme() === 'dark';
   return {
     dark,
     bg: dark ? '#000000' : '#FAFAFA',
@@ -484,7 +484,7 @@ function SubmitButton({ status, ready, onPress }: { status: Status; ready: boole
 
 type Errors = { name?: string; email?: string; password?: string };
 
-export default function SignUpScreen({ data = SAMPLE, on = {}, chrome = {} }: Props) {
+export default function SignUpScreen({ data = SAMPLE, on = {}, header, chrome = {} }: Props) {
   const { t } = useLocale();
   const c = usePalette();
   const insets = useSafeAreaInsets();
@@ -561,15 +561,18 @@ export default function SignUpScreen({ data = SAMPLE, on = {}, chrome = {} }: Pr
               <ChevronLeft size={22} color={c.fg} strokeWidth={2.2} style={{ marginLeft: -2 }} />
             </View>
           </Tap>
-          <View
-            role="img"
-            aria-label="App logo"
-            className="w-[36px] h-[36px] rounded-[12px] items-center justify-center shadow-[0px_6px_12px_rgba(0,0,0,0.4)] border-t" style={{ backgroundColor: ACCENT, shadowColor: ACCENT, borderTopColor: tint(ON_ACCENT, 0.35) }}
-          >
-            {/* app mark */}
-            <Svg width={17} height={17} viewBox="0 0 24 24">
-              <Path fill={ON_ACCENT} d="M4 4h7v7H4zM13 4h7v7h-4l-3-3zM4 13h3l4 4v3H4zM13 13h7v7h-7z" />
-            </Svg>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+            <View
+              role="img"
+              aria-label="App logo"
+              className="w-[36px] h-[36px] rounded-[12px] items-center justify-center shadow-[0px_6px_12px_rgba(0,0,0,0.4)] border-t" style={{ backgroundColor: ACCENT, shadowColor: ACCENT, borderTopColor: tint(ON_ACCENT, 0.35) }}
+            >
+              {/* app mark */}
+              <Svg width={17} height={17} viewBox="0 0 24 24">
+                <Path fill={ON_ACCENT} d="M4 4h7v7H4zM13 4h7v7h-4l-3-3zM4 13h3l4 4v3H4zM13 13h7v7h-7z" />
+              </Svg>
+            </View>
+            {header}
           </View>
         </Animated.View>
 

@@ -391,6 +391,21 @@ button.ghost:hover {
   padding: 24px;
 }
 
+/* Same width as the card, so the header row lines up with it. */
+.auth-shell {
+  width: 100%;
+  max-width: 380px;
+}
+
+/* Language + theme controls above the card (signed-out topbar). */
+.auth-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
 .auth-card {
   width: 100%;
   max-width: 380px;

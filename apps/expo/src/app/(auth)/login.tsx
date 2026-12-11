@@ -1,5 +1,7 @@
+import { View } from "react-native";
 import { useRouter } from "expo-router";
 import { api, ApiError } from "@/api/client";
+import { AuthHeader } from "@/components/auth-header";
 import SignInScreen from "@/components/patterns/sign-in";
 import { useLocale } from "@/i18n";
 import { saveAuth } from "@/store/auth";
@@ -31,12 +33,15 @@ export default function LoginScreen() {
   };
 
   return (
-    <SignInScreen
-      on={{
-        signIn,
-        forgotPassword: () => router.push("/forgot-password"),
-        signUp: () => router.push("/register"),
-      }}
-    />
+    <View className="flex-1">
+      <SignInScreen
+        on={{
+          signIn,
+          forgotPassword: () => router.push("/forgot-password"),
+          signUp: () => router.push("/register"),
+        }}
+      />
+      <AuthHeader />
+    </View>
   );
 }

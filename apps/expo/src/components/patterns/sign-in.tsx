@@ -8,11 +8,11 @@ import {
   Text,
   TextInput,
   View,
-  useColorScheme,
   type TextInputProps,
   type StyleProp,
   type ViewStyle,
 } from 'react-native';
+import { useAppScheme } from '@/store/theme';
 import Animated, {
   Easing,
   FadeIn,
@@ -91,7 +91,7 @@ const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 function usePalette() {
   // React Native's hook respects Appearance.setColorScheme() (what the app's
   // theme store drives), same source as NativeWind's dark: classes.
-  const dark = useColorScheme() === 'dark';
+  const dark = useAppScheme() === 'dark';
   return {
     dark,
     bg: dark ? '#000000' : '#FAFAFA',

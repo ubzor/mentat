@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
+import { AuthHeader } from "@/components/auth-header";
 import { useLocale } from "@/components/locale-provider";
 import { apiFetch, ApiError } from "@/lib/api";
 
@@ -37,52 +38,55 @@ export default function RegisterPage() {
 
   return (
     <div className="auth-wrap">
-      <div className="auth-card">
-        <h1>{t("register_title")}</h1>
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            submit();
-          }}
-        >
-          <div className="field">
-            <label>{t("name")}</label>
-            <input
-              required
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              autoComplete="name"
-            />
+      <div className="auth-shell">
+        <AuthHeader />
+        <div className="auth-card">
+          <h1>{t("register_title")}</h1>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              submit();
+            }}
+          >
+            <div className="field">
+              <label>{t("name")}</label>
+              <input
+                required
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                autoComplete="name"
+              />
+            </div>
+            <div className="field">
+              <label>{t("email")}</label>
+              <input
+                type="email"
+                required
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                autoComplete="email"
+              />
+            </div>
+            <div className="field">
+              <label>{t("password")}</label>
+              <input
+                type="password"
+                required
+                minLength={6}
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                autoComplete="new-password"
+              />
+            </div>
+            <div className="auth-error">{error ?? ""}</div>
+            <button className="primary" type="submit" disabled={busy}>
+              {busy ? t("loading") : t("register_cta")}
+            </button>
+          </form>
+          <div className="switch">
+            {t("have_account")}{" "}
+            <a href="/login">{t("login")}</a>
           </div>
-          <div className="field">
-            <label>{t("email")}</label>
-            <input
-              type="email"
-              required
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              autoComplete="email"
-            />
-          </div>
-          <div className="field">
-            <label>{t("password")}</label>
-            <input
-              type="password"
-              required
-              minLength={6}
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              autoComplete="new-password"
-            />
-          </div>
-          <div className="auth-error">{error ?? ""}</div>
-          <button className="primary" type="submit" disabled={busy}>
-            {busy ? t("loading") : t("register_cta")}
-          </button>
-        </form>
-        <div className="switch">
-          {t("have_account")}{" "}
-          <a href="/login">{t("login")}</a>
         </div>
       </div>
     </div>

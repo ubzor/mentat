@@ -1,5 +1,6 @@
 import { useRouter } from "expo-router";
 import { api, ApiError } from "@/api/client";
+import { AuthControls } from "@/components/auth-header";
 import SignUpScreen from "@/components/patterns/sign-up";
 import { useLocale } from "@/i18n";
 import { saveAuth } from "@/store/auth";
@@ -43,6 +44,7 @@ export default function RegisterScreen() {
         signIn: () => router.back(),
         back: () => router.back(),
       }}
+      header={<AuthControls />}
     />
   );
 }

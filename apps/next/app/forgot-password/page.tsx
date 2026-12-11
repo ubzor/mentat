@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { AuthHeader } from "@/components/auth-header";
 import { useLocale } from "@/components/locale-provider";
 import { apiFetch, ApiError } from "@/lib/api";
 
@@ -44,50 +45,53 @@ export default function ForgotPasswordPage() {
 
   return (
     <div className="auth-wrap">
-      <div className="auth-card">
-        <h1>{t("forgot_title")}</h1>
-        {sent ? (
-          <>
-            <p className="auth-sent-body">
-              {t("forgot_sent_body")} <b>{maskEmail(email)}</b>
-            </p>
-            {devResetUrl ? (
-              <a className="auth-dev-link" href={devResetUrl}>
-                {devResetUrl}
-              </a>
-            ) : null}
-            <div className="switch">
-              <a href="/login">{t("back_to_login")}</a>
-            </div>
-          </>
-        ) : (
-          <>
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                submit();
-              }}
-            >
-              <div className="field">
-                <label>{t("email")}</label>
-                <input
-                  type="email"
-                  required
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  autoComplete="email"
-                />
+      <div className="auth-shell">
+        <AuthHeader />
+        <div className="auth-card">
+          <h1>{t("forgot_title")}</h1>
+          {sent ? (
+            <>
+              <p className="auth-sent-body">
+                {t("forgot_sent_body")} <b>{maskEmail(email)}</b>
+              </p>
+              {devResetUrl ? (
+                <a className="auth-dev-link" href={devResetUrl}>
+                  {devResetUrl}
+                </a>
+              ) : null}
+              <div className="switch">
+                <a href="/login">{t("back_to_login")}</a>
               </div>
-              <div className="auth-error">{error ?? ""}</div>
-              <button className="primary" type="submit" disabled={busy}>
-                {busy ? t("loading") : t("forgot_cta")}
-              </button>
-            </form>
-            <div className="switch">
-              <a href="/login">{t("back_to_login")}</a>
-            </div>
-          </>
-        )}
+            </>
+          ) : (
+            <>
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  submit();
+                }}
+              >
+                <div className="field">
+                  <label>{t("email")}</label>
+                  <input
+                    type="email"
+                    required
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    autoComplete="email"
+                  />
+                </div>
+                <div className="auth-error">{error ?? ""}</div>
+                <button className="primary" type="submit" disabled={busy}>
+                  {busy ? t("loading") : t("forgot_cta")}
+                </button>
+              </form>
+              <div className="switch">
+                <a href="/login">{t("back_to_login")}</a>
+              </div>
+            </>
+          )}
+        </div>
       </div>
     </div>
   );
