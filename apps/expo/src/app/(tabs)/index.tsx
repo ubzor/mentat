@@ -6,8 +6,14 @@ import { listFood, listMoney, listTasks } from "@/data/local";
 import { useLocale } from "@/i18n";
 import { useAuth } from "@/store/auth";
 
+/**
+ * "Today" in the device's local time (stage 6): the UTC-based
+ * `toISOString().slice(0, 10)` would mislabel the day before 03:00 at
+ * UTC+3 and desync from the Food page's local-day grouping.
+ */
 function today(): string {
-  return new Date().toISOString().slice(0, 10);
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 
 export default function HomeScreen() {

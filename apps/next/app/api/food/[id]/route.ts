@@ -25,6 +25,7 @@ export async function PATCH(
     protein?: number | null;
     fat?: number | null;
     carbs?: number | null;
+    grams?: number | null;
     eatenAt?: string;
   } = {};
   if (parsed.data.title !== undefined) patch.title = parsed.data.title;
@@ -32,6 +33,7 @@ export async function PATCH(
   if (parsed.data.protein !== undefined) patch.protein = parsed.data.protein;
   if (parsed.data.fat !== undefined) patch.fat = parsed.data.fat;
   if (parsed.data.carbs !== undefined) patch.carbs = parsed.data.carbs;
+  if (parsed.data.grams !== undefined) patch.grams = parsed.data.grams;
   if (parsed.data.eatenAt !== undefined) patch.eatenAt = parsed.data.eatenAt;
 
   const d = await db();

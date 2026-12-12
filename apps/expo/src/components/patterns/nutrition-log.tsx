@@ -1,28 +1,43 @@
 /**
- * "Nutrition log" — the gluestack pattern screen (https://gluestack.io/preview/nutrition-log)
- * rebuilt for the Food tab.
+ * "Nutrition log" — the gluestack pattern screen (stage 4) reworked for real
+ * data (stage 6):
  *
- * The original is a Pro pattern (code unavailable on this gluestack plan), so
- * the screen is reconstructed from the live preview: the recorded structure,
- * palettes, sample data and interaction states live in
- * `docs/stages/0004-food-nutrition-pattern/log.md`.
+ *  - one **chronological list** of logged entries per day (no more
+ *    breakfast/lunch/dinner/snacks sections); each entry carries the time it
+ *    was logged ("HH:MM", 24 h) and a unique id — same food may appear
+ *    several times, deleting/editing works per id (stage-4 bug: deletion was
+ *    by food name and hit the first same-named entry in an earlier section).
+ *  - the 7-day week strip is **real**: last day = today, the six before =
+ *    the previous six days; the profile circle ("M") is gone.
+ *  - **real data** via the `Data`/`Actions` contract: the screen receives
+ *    `days` mapped from the `food_entries` DB rows (`rowsToData`) and the
+ *    add/update/delete actions write through the local-first data layer.
+ *    Manual add = **name + grams only** — the server AI estimates kcal +
+ *    macros (`onAdd` is async); a recent-list row tap PREFILLS the name
+ *    field (no instant add — round 3). Round 3: **grams are the only
+ *    quantity** — portions/units are gone, catalogue entries re-derive
+ *    their values from grams, non-catalogue entries re-estimate on a grams
+ *    change.
+ *  - removed per stage 6: the water card, the insight card, the "Burned"
+ *    stat (ring budget = goal), "Scan a barcode", the Recent/Frequent
+ *    switcher (the recent list stays, filling the sheet to the bottom
+ *    edge), row edge padding added (tile / kcal no longer flush).
+ *  - toasts render at the **top** of the screen (`placement: "top"`).
+ *
+ * On its own (no `data`/`on`) the pattern runs on SAMPLE data built on the
+ * same real week with local state (catalogue foods only) — dev convenience.
  *
  * gluestack-ui v5 components where they can express the reference
- * (Button, Input, Progress, Radio, Tabs, Toast, Overlay, Avatar — see
- * `@/components/ui/gluestack`); plain RN + Reanimated where gluestack cannot
- * (the gradient calorie ring, the water glasses, and the sheet shell —
- * gluestack's BottomSheet build needs @gorhom/bottom-sheet, a native module
- * not installed here: this stage keeps the JS-only rebuild).
+ * (Button, Input, Progress, Toast, Overlay — see `@/components/ui/gluestack`);
+ * plain RN + Reanimated where gluestack cannot (the gradient calorie ring
+ * and the sheet shell — gluestack's BottomSheet build needs
+ * @gorhom/bottom-sheet, not installed: the JS-only rebuild is kept).
  *
  * No photos: each food keeps its tinted tile + icon in place of the
- * reference's Unsplash photos.
- *
- * Contract: same Data/Actions convention as `settings.tsx` — on its own it
- * runs on SAMPLE data with local state; a later stage wires real data.
+ * reference's Unsplash photos; entries without a catalogue match get a
+ * neutral tile.
  */
 import {
-  GAvatar,
-  GAvatarFallbackText,
   GButton,
   GButtonText,
   GInput,
@@ -30,15 +45,6 @@ import {
   GInputSlot,
   GProgress,
   GProgressFilledTrack,
-  GRadio,
-  GRadioGroup,
-  GRadioIndicator,
-  GRadioLabel,
-  GTabs,
-  GTabsIndicator,
-  GTabsList,
-  GTabsTrigger,
-  GTabsTriggerText,
   GToast,
   GToastDescription,
   GToastTitle,
@@ -54,7 +60,18 @@ import React, {
   useRef,
   useState,
 } from "react";
-import { Alert, ScrollView, Text as RNText, View } from "react-native";
+import {
+  Alert,
+  Dimensions,
+  Keyboard,
+  KeyboardAvoidingView,
+  Platform,
+  ScrollView,
+  Text as RNText,
+  View,
+  type ScrollViewInstance,
+  type ViewInstance,
+} from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import {
   Apple,
@@ -62,15 +79,12 @@ import {
   Cookie,
   Fish,
   Milk,
-  Minus,
   Nut,
-  Pencil,
   Plus,
+  Search,
   type LucideIcon,
   Salad,
-  ScanBarcode,
   Sandwich,
-  Search,
   Soup,
   Trash2,
   X,
@@ -87,6 +101,7 @@ import Animated, {
 } from "react-native-reanimated";
 import { GestureDetector, usePanGesture } from "react-native-gesture-handler";
 import { Circle, Defs, LinearGradient, Stop, Svg } from "react-native-svg";
+import type { FoodEntry } from "@mentat/db";
 
 // ─── Brand ──────────────────────────────────────────────────────────────────
 // The reference screen ships its own olive-green identity (stage decision 1) —
@@ -119,26 +134,18 @@ function usePalette() {
     carbs: dark ? "#F0BE45" : "#DDA41E",
     fat: dark ? "#6CA6F6" : "#4A8BE6",
     // other
-    water: dark ? "#3CC4E0" : "#1EA9C6",
     danger: dark ? "#FF6369" : "#E5484D",
     overArc: "rgba(255,142,79,0.35)",
   };
 }
 
-/** `hex` at `alpha` opacity, as rgba(). */
-function tint(hex: string, alpha: number) {
-  const n = parseInt(hex.slice(1), 16);
-  return `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, ${alpha})`;
-}
+
 
 // ─── Motion ─────────────────────────────────────────────────────────────────
 
 const SPRING: WithSpringConfig = { damping: 18, stiffness: 220, mass: 0.8 };
 
-// ─── Types & sample data ────────────────────────────────────────────────────
-
-export type MealId = "breakfast" | "lunch" | "dinner" | "snacks";
-const MEALS: MealId[] = ["breakfast", "lunch", "dinner", "snacks"];
+// ─── Types & catalogue ──────────────────────────────────────────────────────
 
 export interface CatalogFood {
   id: string;
@@ -177,136 +184,133 @@ const CATALOG: CatalogFood[] = [
 
 const foodById = (id: string) => CATALOG.find((f) => f.id === id)!;
 
-export interface DayEntry {
-  foodId: string;
-  qty: number; // in the food's unit
+/**
+ * Catalogue match by title (case-insensitive). DB rows whose title matches a
+ * catalogue food keep the tile colour/icon and re-derive their values from
+ * grams (round 3 — the portion model is gone); everything else renders with
+ * a neutral tile and is edited by name + grams (AI re-estimate).
+ */
+export function matchCatalog(title: string): CatalogFood | null {
+  const q = title.trim().toLowerCase();
+  if (!q) return null;
+  return CATALOG.find((f) => f.name.toLowerCase() === q) ?? null;
+}
+
+/** A displayed food entry: values stored, time stamped, unique id. */
+export interface FoodLogEntry {
+  id: string;
+  title: string;
+  kcal: number;
+  p: number;
+  c: number;
+  f: number;
+  grams: number | null;
+  /** "HH:MM" (24 h) — when it was logged */
+  time: string;
+  /** the catalogue food when the title matches (tile + portion model) */
+  catalog: CatalogFood | null;
 }
 
 export interface DayData {
   iso: string;
   date: Date;
-  burned: number;
-  water: number; // litres, step 0.25
-  meals: Record<MealId, DayEntry[]>;
+  /** chronological (oldest first) */
+  entries: FoodLogEntry[];
 }
 
-function mkEntries(...ids: string[]): DayEntry[] {
-  return ids.map((foodId) => ({ foodId, qty: foodById(foodId).qty }));
+// ─── Dates & formatting ─────────────────────────────────────────────────────
+
+/** Local-time "YYYY-MM-DD". */
+export function localIso(d: Date): string {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 
-/** The reference week: Wed 2026-11-25 → Tue 2026-12-01 ("today"). */
-function D(iso: string): Date {
-  return new Date(`${iso}T12:00:00`);
+/** Local-time "HH:MM" (24 h). */
+export function hm(d: Date): string {
+  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+}
+
+/**
+ * The real 7-day window: the six previous days + today (last).
+ * All days start empty — the caller fills entries.
+ */
+export function buildWeek(now: Date = new Date()): DayData[] {
+  const days: DayData[] = [];
+  for (let i = 6; i >= 0; i--) {
+    const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - i);
+    days.push({ iso: localIso(d), date: d, entries: [] });
+  }
+  return days;
 }
 
 const GOAL_KCAL = 2100;
 const GOALS = { p: 120, c: 230, f: 70 };
-const WATER_GOAL = 2; // litres
-const GLASS = 0.25; // litres
 
-const SAMPLE_DAYS: DayData[] = [
-  {
-    iso: "2026-11-25",
-    date: D("2026-11-25"),
-    burned: 320,
-    water: 1.0,
-    meals: {
-      breakfast: mkEntries("flat-white", "apple"),
-      lunch: mkEntries("quinoa-bowl"),
-      dinner: mkEntries("baked-salmon", "brown-rice"),
-      snacks: [],
-    },
-  },
-  {
-    iso: "2026-11-26",
-    date: D("2026-11-26"),
-    burned: 260,
-    water: 1.5,
-    meals: {
-      breakfast: mkEntries("flat-white", "boiled-eggs"),
-      lunch: mkEntries("salmon-bowl"),
-      dinner: mkEntries("baked-salmon"),
-      snacks: mkEntries("fruit-salad"),
-    },
-  },
-  {
-    iso: "2026-11-27",
-    date: D("2026-11-27"),
-    burned: 390,
-    water: 0.25,
-    meals: {
-      breakfast: mkEntries("peanut-bar", "boiled-eggs"),
-      lunch: mkEntries("salmon-bowl", "apple"),
-      dinner: mkEntries("baked-salmon"),
-      snacks: mkEntries("quinoa-bowl"),
-    },
-  },
-  {
-    iso: "2026-11-28",
-    date: D("2026-11-28"),
-    burned: 0,
-    water: 0.75,
-    meals: { breakfast: [], lunch: [], dinner: [], snacks: [] },
-  },
-  {
-    iso: "2026-11-29",
-    date: D("2026-11-29"),
-    burned: 150,
-    water: 0.5,
-    meals: {
-      breakfast: mkEntries("pancakes", "whole-milk", "fruit-salad"),
-      lunch: mkEntries("salmon-bowl"),
-      dinner: mkEntries("baked-salmon", "risotto"),
-      snacks: mkEntries("peanut-bar", "almonds"),
-    },
-  },
-  {
-    iso: "2026-11-30",
-    date: D("2026-11-30"),
-    burned: 350,
-    water: 2.0,
-    meals: {
-      breakfast: mkEntries("avocado-toast", "flat-white"),
-      lunch: mkEntries("quinoa-bowl"),
-      dinner: mkEntries("salmon-bowl"),
-      snacks: [],
-    },
-  },
-  {
-    iso: "2026-12-01",
-    date: D("2026-12-01"),
-    burned: 380,
-    water: 1.25,
-    meals: {
-      breakfast: mkEntries("avocado-toast", "boiled-eggs", "flat-white"),
-      lunch: mkEntries("salmon-bowl", "apple"),
-      dinner: [],
-      snacks: mkEntries("peanut-bar", "banana"),
-    },
-  },
-];
+// ─── Sample data (standalone dev mode: no `data`/`on` props) ────────────────
 
-// ─── Derived values ─────────────────────────────────────────────────────────
-
-interface FoodValues {
-  kcal: number;
-  p: number;
-  c: number;
-  f: number;
-  grams: number;
-}
-
-function entryValues(e: DayEntry): FoodValues {
-  const food = foodById(e.foodId);
-  const k = e.qty / food.qty; // portion multiplier
+let sampleSeq = 0;
+function sEntry(foodId: string, time: string, k = 1): FoodLogEntry {
+  const f = foodById(foodId);
   return {
-    kcal: Math.round(food.kcal * k),
-    p: +(food.p * k).toFixed(1),
-    c: +(food.c * k).toFixed(1),
-    f: +(food.f * k).toFixed(1),
-    grams: Math.round(food.grams * k),
+    id: `sample-${(sampleSeq += 1)}`,
+    title: f.name,
+    kcal: Math.round(f.kcal * k),
+    p: +(f.p * k).toFixed(1),
+    c: +(f.c * k).toFixed(1),
+    f: +(f.f * k).toFixed(1),
+    grams: Math.round(f.grams * k),
+    time,
+    catalog: f,
   };
 }
+
+const SAMPLE: Data = (() => {
+  const days = buildWeek();
+  // today — logged (matches the stage-4 sample: eaten 1 520)
+  days[6].entries = [
+    sEntry("avocado-toast", "07:40"),
+    sEntry("boiled-eggs", "07:45"),
+    sEntry("flat-white", "07:50"),
+    sEntry("salmon-bowl", "12:55"),
+    sEntry("apple", "13:10"),
+    sEntry("peanut-bar", "16:10"),
+    sEntry("banana", "16:20"),
+  ];
+  // yesterday — logged
+  days[5].entries = [
+    sEntry("flat-white", "08:00"),
+    sEntry("boiled-eggs", "08:05"),
+    sEntry("salmon-bowl", "13:00"),
+    sEntry("baked-salmon", "19:30"),
+    sEntry("fruit-salad", "20:00"),
+  ];
+  // day 4 — logged
+  days[4].entries = [
+    sEntry("peanut-bar", "08:00"),
+    sEntry("boiled-eggs", "08:10"),
+    sEntry("salmon-bowl", "13:00"),
+    sEntry("apple", "13:10"),
+    sEntry("baked-salmon", "19:30"),
+    sEntry("quinoa-bowl", "21:00"),
+  ];
+  // day 3 — logged (light)
+  days[3].entries = [sEntry("avocado-toast", "08:30"), sEntry("flat-white", "08:35")];
+  // day 2 — over budget (2 328)
+  days[2].entries = [
+    sEntry("pancakes", "09:00"),
+    sEntry("whole-milk", "09:00"),
+    sEntry("fruit-salad", "09:15"),
+    sEntry("salmon-bowl", "13:00"),
+    sEntry("baked-salmon", "19:30"),
+    sEntry("risotto", "19:35"),
+    sEntry("peanut-bar", "21:00"),
+    sEntry("almonds", "21:05"),
+  ];
+  // day 1 — empty; day 0 — empty
+  return { days, todayIndex: days.length - 1 };
+})();
+
+// ─── Derived values ─────────────────────────────────────────────────────────
 
 function dayTotals(day: DayData) {
   let kcal = 0,
@@ -314,17 +318,14 @@ function dayTotals(day: DayData) {
     c = 0,
     f = 0,
     items = 0;
-  for (const m of MEALS) {
-    for (const e of day.meals[m]) {
-      const v = entryValues(e);
-      kcal += v.kcal;
-      p += v.p;
-      c += v.c;
-      f += v.f;
-      items++;
-    }
+  for (const e of day.entries) {
+    kcal += e.kcal;
+    p += e.p;
+    c += e.c;
+    f += e.f;
+    items++;
   }
-  const budget = GOAL_KCAL + day.burned;
+  const budget = GOAL_KCAL;
   return {
     kcal,
     p,
@@ -344,17 +345,7 @@ function dayStatus(day: DayData): "logged" | "empty" | "over" {
   return "logged";
 }
 
-function mealTotal(day: DayData, meal: MealId): number {
-  return day.meals[meal].reduce((s, e) => s + entryValues(e).kcal, 0);
-}
-
 // ─── Formatting helpers ─────────────────────────────────────────────────────
-
-function d12(h: number, m: number): string {
-  const ampm = h >= 12 ? "PM" : "AM";
-  const hh = h % 12 === 0 ? 12 : h % 12;
-  return `${hh}:${String(m).padStart(2, "0")} ${ampm}`;
-}
 
 function useFmt() {
   const { locale } = useLocale();
@@ -390,19 +381,6 @@ function usePlural() {
   };
 }
 
-/** Human unit word for a food quantity ("1 pc", "2 pcs", "30 g"). */
-function useUnitWord() {
-  const { t } = useLocale();
-  const plural = usePlural();
-  return useCallback(
-    (n: number, label: string) =>
-      label === "g"
-        ? t("grams")
-        : plural(n, t(`${label}_one`), t(`${label}_few`), t(`${label}_many`)),
-    [t, plural],
-  );
-}
-
 /** Eased count-up for the ring, stat numbers and macro bars. */
 function useCountUp(target: number, duration = 700): number {
   const [val, setVal] = useState(0);
@@ -427,39 +405,73 @@ function useCountUp(target: number, duration = 700): number {
   return val;
 }
 
-// Meal meta-times: the reference shows the logged time, or "usually around".
-const USUAL_TIMES: Record<MealId, string> = {
-  breakfast: d12(7, 40),
-  lunch: d12(12, 55),
-  dinner: d12(19, 30),
-  snacks: d12(16, 10),
-};
-const LOGGED_TIMES: Record<MealId, string> = {
-  breakfast: d12(7, 40),
-  lunch: d12(12, 55),
-  dinner: d12(19, 30),
-  snacks: d12(16, 10),
-};
-
 // ─── Contract ───────────────────────────────────────────────────────────────
 // What the screen shows (Data) and what it can do (Actions). On its own it
-// runs on SAMPLE with local state; a later stage plugs in real data and
-// handlers (profile, barcode). Unwired actions answer with "coming soon".
+// runs on SAMPLE with local state; the real screen (route) maps the local
+// `food_entries` DB into `Data` and writes back through `@/data/local`.
 
 export type Data = {
   days: DayData[];
   /** index into `days` that is "today" */
   todayIndex: number;
 };
-export type Actions = {
-  /** The profile circle (a no-op in the reference too). */
-  onProfile?: () => void;
-  /** The "Scan a barcode" row (no camera module in this stage). */
-  onScan?: () => void;
+
+export type FoodUpdatePatch = {
+  /** the new title (every entry — round 3: the name field is on all
+      forms; a rename out of the catalogue re-routes the save to the
+      AI-estimated path) */
+  title?: string;
+  /** the new grams (all entries; null = unchanged/unknown) */
+  grams?: number | null;
 };
+
+export type Actions = {
+  /**
+   * Manual add: name + grams. The server AI estimates kcal + macros
+   * (async); reject on failure (the sheet stays open, error toast).
+   */
+  onAdd?: (food: { title: string; grams: number }) => Promise<void>;
+  /**
+   * Edit: `title`/`grams` for every entry — portions are gone (round 3:
+   * grams are the only quantity). Catalogue values re-derive from grams;
+   * non-catalogue re-estimates via AI when grams change. Async where a
+   * re-estimate is needed; reject on failure.
+   */
+  onUpdate?: (entry: FoodLogEntry, patch: FoodUpdatePatch) => Promise<void>;
+  /** Delete by entry id (sync). */
+  onDelete?: (entry: FoodLogEntry) => void;
+};
+
 type Props = { data?: Data; on?: Actions };
 
-const SAMPLE: Data = { days: SAMPLE_DAYS, todayIndex: 6 };
+/**
+ * Maps local `food_entries` rows into the screen data: grouped by local
+ * day across the 7-day window (older rows fall outside and are not shown),
+ * times as local "HH:MM", catalogue matched by title.
+ */
+export function rowsToData(rows: FoodEntry[], now: Date = new Date()): Data {
+  const days = buildWeek(now);
+  const byIso = new Map(days.map((d) => [d.iso, d]));
+  for (const r of rows) {
+    const d = new Date(r.eatenAt);
+    if (Number.isNaN(d.getTime())) continue;
+    const day = byIso.get(localIso(d));
+    if (!day) continue;
+    day.entries.push({
+      id: r.id,
+      title: r.title,
+      kcal: r.kcal,
+      p: r.protein ?? 0,
+      c: r.carbs ?? 0,
+      f: r.fat ?? 0,
+      grams: r.grams,
+      time: hm(d),
+      catalog: matchCatalog(r.title),
+    });
+  }
+  for (const d of days) d.entries.sort((a, b) => a.time.localeCompare(b.time));
+  return { days, todayIndex: days.length - 1 };
+}
 
 // ─── Screen ─────────────────────────────────────────────────────────────────
 
@@ -473,14 +485,124 @@ export default function NutritionLogPattern({
   const insets = useSafeAreaInsets();
   const toast = useGToast();
 
+  // Local copy so standalone SAMPLE mode can mutate freely; when `data`
+  // changes (route re-maps the DB after a mutation/sync) re-sync to it.
+  // Adjusted during render (not an effect) — the same pattern the sheets
+  // use for their session seeds.
   const [days, setDays] = useState(data.days);
+  const [prevDataDays, setPrevDataDays] = useState(data.days);
+  if (data.days !== prevDataDays) {
+    setPrevDataDays(data.days);
+    setDays(data.days);
+  }
   const [selected, setSelected] = useState(data.todayIndex);
-  const [expandedId, setExpandedId] = useState<string | null>(null);
-  const [addMeal, setAddMeal] = useState<MealId | null>(null);
-  const [editTarget, setEditTarget] = useState<{
-    entry: DayEntry;
-    meal: MealId;
-  } | null>(null);
+  // stage 6 (pt 12/13): the row currently expanded for inline editing (no
+  // popup block — the form renders inside the row, with its own Delete
+  // button). Only one row is expanded at a time.
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [addOpen, setAddOpen] = useState(false);
+  // round 2.5: the window y of the keyboard top while the IME is open
+  // (null when closed) — the add sheet grows to fill the space above it.
+  const [kbTop, setKbTop] = useState<number | null>(null);
+
+  // ── pt 13: keep the focused inline field above the keyboard ─────────────
+  // Android 15+ (targetSdk 36) enforces edge-to-edge, so the window is NOT
+  // resized by the IME — `adjustResize` is silently ignored. The list is
+  // therefore wrapped in a KeyboardAvoidingView with behavior "height",
+  // which shrinks the viewport so its bottom edge lands exactly on the
+  // keyboard top: the KAV computes `bottom = frame.height − (screenY −
+  // offset)` and `screenY` is the system's own report of the visible-window
+  // bottom (it includes the bottom system bar, which the event's `height`
+  // field does NOT — so `height` must not be used for the math). With
+  // offset 0 the viewport bottom == real keyboard top, pixel-exact.
+  // The KAV's live frame is tracked through the onLayout it forwards to us,
+  // so the scroll target below is the shrunken height itself — no
+  // re-derivation.
+  // RN's built-in scroll-to-focused-input is unreliable, so the field
+  // reports its window position on focus and we scroll the list ourselves
+  // once the KAV height change has committed. `pendingField` is cleared
+  // once consumed (a field focus that never triggers a keyboard — e.g. the
+  // catalogue stepper has no text fields — is a no-op).
+  const listRef = React.useRef<ScrollViewInstance>(null);
+  const scrollYRef = React.useRef(0);
+  // the KAV's live frame height (DIP): full height while the keyboard is
+  // closed, the shrunken height while it is open — i.e. the window y of the
+  // viewport's bottom edge, which is the keyboard top
+  const kavLiveRef = React.useRef(0);
+  // the KAV's full (keyboard-closed) height — lets the didShow handler tell
+  // when the shrunken frame has committed
+  const kavFullRef = React.useRef(0);
+  const kbHeightRef = React.useRef(0);
+  const pendingField = React.useRef<{ pageY: number; height: number } | null>(
+    null,
+  );
+  const scrollFieldIntoView = useCallback((pageY: number, height: number) => {
+    const list = listRef.current;
+    const kavLive = kavLiveRef.current;
+    if (!list || kavLive <= 0 || kbHeightRef.current <= 0) return;
+    // the KAV is top-anchored (y = 0), so its live height is the window y of
+    // the viewport's bottom edge — the "above the keyboard" line. On Android
+    // the KAV's frame IS the shrunken viewport; on iOS ("padding") the frame
+    // stays put and the content is pushed up by the keyboard height.
+    const visibleBottom =
+      kavLive - (Platform.OS === "ios" ? kbHeightRef.current : 0);
+    // field bottom lands just above that line (12px breathing room)
+    const desiredY = visibleBottom - height - 12;
+    const delta = pageY - desiredY;
+    if (delta > 0) {
+      // new-arch ScrollViewInstance has no scrollBy — scrollTo from the
+      // offset tracked in `onScroll`
+      list.scrollTo({ y: scrollYRef.current + delta, animated: true });
+    }
+  }, []);
+  const requestFieldVisible = useCallback(
+    (pageY: number, height: number) => {
+      if (Keyboard.isVisible() && kbHeightRef.current > 0) {
+        // keyboard already open (switching fields) — scroll now
+        scrollFieldIntoView(pageY, height);
+      } else {
+        // keyboard opens next — scroll once the KAV height change commits
+        pendingField.current = { pageY, height };
+      }
+    },
+    [scrollFieldIntoView],
+  );
+  React.useEffect(() => {
+    // RN 0.88 on Android emits ONLY keyboardDidShow/DidHide (from the IME
+    // insets, once the layout has applied) — keyboardWillShow does not
+    // exist there, so the height is recorded on didShow.
+    const didShow = Keyboard.addListener("keyboardDidShow", (e) => {
+      kbHeightRef.current = e.endCoordinates.height;
+      // `screenY` is the system's visible-window bottom = the keyboard top
+      // (window y, DIPs) — the line the add sheet fills down to.
+      setKbTop(e.endCoordinates.screenY);
+      const field = pendingField.current;
+      if (!field) return;
+      pendingField.current = null;
+      // wait for the KAV's shrunken frame to commit (its onLayout updates
+      // kavLiveRef) — otherwise scrollTo clamps to the old (too small) max
+      // scroll. Give up after a few frames and scroll anyway.
+      const wait = (attempt: number) => {
+        const shrunk =
+          kavFullRef.current <= 0 || kavLiveRef.current < kavFullRef.current;
+        if (shrunk || attempt >= 8) {
+          scrollFieldIntoView(field.pageY, field.height);
+        } else {
+          requestAnimationFrame(() => wait(attempt + 1));
+        }
+      };
+      requestAnimationFrame(() => wait(0));
+    });
+    const hide = Keyboard.addListener("keyboardDidHide", () => {
+      kbHeightRef.current = 0;
+      pendingField.current = null;
+      setKbTop(null);
+    });
+    return () => {
+      didShow.remove();
+      hide.remove();
+    };
+  }, [scrollFieldIntoView]);
 
   const day = days[selected];
   const totals = dayTotals(day);
@@ -488,98 +610,121 @@ export default function NutritionLogPattern({
 
   const notify = useCallback(
     (node: React.ReactNode, duration = 2600) => {
-      toast.show({ render: () => node, duration });
+      // stage 6: toasts at the top of the screen (default is bottom).
+      toast.show({ placement: "top", render: () => node, duration });
     },
     [toast],
   );
 
   const toastCard = useMemo(
-    () => ({ backgroundColor: pal.card, borderColor: pal.hairline, borderWidth: 1 }),
-    [pal],
+    () => ({
+      backgroundColor: pal.card,
+      borderColor: pal.hairline,
+      borderWidth: 1,
+      // keep the top toast clear of the status bar
+      marginTop: insets.top + 4,
+    }),
+    [pal, insets.top],
   );
 
-  // ── actions ──
+  const addedToast = useCallback(
+    (title: string) => (
+      <GToast style={toastCard}>
+        <GToastTitle style={{ color: pal.strong }}>
+          {t("food_toast_added")}: {title}
+        </GToastTitle>
+        <GToastDescription style={{ color: pal.muted }}>
+          {hm(new Date())}
+        </GToastDescription>
+      </GToast>
+    ),
+    [toastCard, pal, t],
+  );
 
-  const addFood = useCallback(
-    (meal: MealId, foodId: string) => {
-      const food = foodById(foodId);
+  // ── actions (route-provided, or SAMPLE-mode local fallback) ──
+
+  const addLocal = useCallback(
+    (entry: FoodLogEntry) => {
       setDays((prev) =>
         prev.map((d, i) =>
           i !== selected
             ? d
             : {
                 ...d,
-                meals: {
-                  ...d.meals,
-                  [meal]: [...d.meals[meal], { foodId, qty: food.qty }],
-                },
+                entries: [...d.entries, entry].sort((a, b) =>
+                  a.time.localeCompare(b.time),
+                ),
               },
         ),
       );
-      notify(
-        <GToast style={toastCard}>
-          <GToastTitle style={{ color: pal.strong }}>
-            {t("food_toast_added")}: {food.name}
-          </GToastTitle>
-          <GToastDescription style={{ color: pal.muted }}>
-            {t(`food_${meal}`)}
-          </GToastDescription>
-        </GToast>,
-      );
     },
-    [selected, pal, t, toastCard, notify],
+    [selected],
   );
 
-  const deleteEntry = useCallback(
-    (foodId: string) => {
-      const food = foodById(foodId);
-      setDays((prev) =>
-        prev.map((d, i) => {
-          if (i !== selected) return d;
-          const meals = { ...d.meals };
-          for (const m of MEALS) {
-            const idx = meals[m].findIndex((e) => e.foodId === foodId);
-            if (idx >= 0) {
-              meals[m] = meals[m].filter((_, j) => j !== idx);
-              break;
-            }
-          }
-          return { ...d, meals };
-        }),
-      );
-      setExpandedId(null);
-      notify(
-        <GToast style={toastCard}>
-          <GToastTitle style={{ color: pal.strong }}>
-            {t("food_toast_removed")}: {food.name}
-          </GToastTitle>
-        </GToast>,
-      );
+  const handleAdd = useCallback(
+    async (food: { title: string; grams: number }) => {
+      if (on.onAdd) {
+        await on.onAdd(food);
+        notify(addedToast(food.title));
+        return;
+      }
+      // sample mode: catalogue foods only
+      const f = matchCatalog(food.title);
+      if (!f) {
+        Alert.alert(t("app_name"), t("coming_soon"));
+        return;
+      }
+      const k = f.grams > 0 ? food.grams / f.grams : 1;
+      addLocal(sEntry(f.id, hm(new Date()), k));
+      notify(addedToast(f.name));
     },
-    [selected, pal, t, toastCard, notify],
+    [on, addLocal, notify, addedToast, t],
   );
 
-  const updateEntry = useCallback(
-    (sourceMeal: MealId, foodId: string, patch: { qty: number; meal: MealId }) => {
-      setDays((prev) =>
-        prev.map((d, i) => {
-          if (i !== selected) return d;
-          const idx = d.meals[sourceMeal].findIndex((e) => e.foodId === foodId);
-          if (idx < 0) return d;
-          const meals = { ...d.meals };
-          const updated: DayEntry = { ...meals[sourceMeal][idx], qty: patch.qty };
-          if (patch.meal !== sourceMeal) {
-            meals[sourceMeal] = meals[sourceMeal].filter((_, j) => j !== idx);
-            meals[patch.meal] = [...meals[patch.meal], updated];
-          } else {
-            meals[sourceMeal] = meals[sourceMeal].map((e, j) =>
-              j === idx ? updated : e,
-            );
-          }
-          return { ...d, meals };
-        }),
-      );
-      setEditTarget(null);
+  const handleUpdate = useCallback(
+    async (entry: FoodLogEntry, patch: FoodUpdatePatch) => {
+      if (on.onUpdate) {
+        await on.onUpdate(entry, patch);
+      } else {
+        // sample mode
+        const title = patch.title ?? entry.title;
+        const f = matchCatalog(title);
+        if (f) {
+          // round 3: catalogue entries edit grams only — values re-derive
+          // from the grams (canonical kcal model).
+          const g = patch.grams ?? entry.grams ?? f.grams;
+          const k = f.grams > 0 ? g / f.grams : 1;
+          const next = {
+            ...entry,
+            title,
+            kcal: Math.round(f.kcal * k),
+            p: +(f.p * k).toFixed(1),
+            c: +(f.c * k).toFixed(1),
+            f: +(f.f * k).toFixed(1),
+            grams: Math.round(g),
+          };
+          setDays((prev) =>
+            prev.map((d) => ({
+              ...d,
+              entries: d.entries.map((e) => (e.id === entry.id ? next : e)),
+            })),
+          );
+        } else if (patch.title !== undefined || patch.grams !== undefined) {
+          const next = {
+            ...entry,
+            title: patch.title ?? entry.title,
+            grams: patch.grams ?? entry.grams,
+          };
+          setDays((prev) =>
+            prev.map((d) => ({
+              ...d,
+              entries: d.entries.map((e) => (e.id === entry.id ? next : e)),
+            })),
+          );
+        }
+      }
+      // collapse the inline editing (the row re-renders with the new values)
+      setEditingId(null);
       notify(
         <GToast style={toastCard}>
           <GToastTitle style={{ color: pal.strong }}>
@@ -588,82 +733,79 @@ export default function NutritionLogPattern({
         </GToast>,
       );
     },
-    [selected, pal, t, toastCard, notify],
+    [on, notify, toastCard, pal, t],
   );
 
-  const setWater = useCallback(
-    (litres: number) => {
-      setDays((prev) =>
-        prev.map((d, i) => (i === selected ? { ...d, water: litres } : d)),
+  // pt 12/13: tap toggles inline editing for a row (opening one closes any
+  // other expanded row).
+  const handleEditingToggle = useCallback((entry: FoodLogEntry) => {
+    setEditingId((cur) => (cur === entry.id ? null : entry.id));
+  }, []);
+
+  const handleDelete = useCallback(
+    (entry: FoodLogEntry) => {
+      // stage 6: delete by the entry's unique id — the stage-4 bug
+      // (deleting by food name hit the first same-named entry in an
+      // earlier section) is gone by construction.
+      if (on.onDelete) {
+        on.onDelete(entry);
+      } else {
+        setDays((prev) =>
+          prev.map((d) => ({
+            ...d,
+            entries: d.entries.filter((e) => e.id !== entry.id),
+          })),
+        );
+      }
+      setEditingId(null);
+      notify(
+        <GToast style={toastCard}>
+          <GToastTitle style={{ color: pal.strong }}>
+            {t("food_toast_removed")}: {entry.title}
+          </GToastTitle>
+        </GToast>,
       );
     },
-    [selected],
+    [on, notify, toastCard, pal, t],
   );
-
-  const tapGlass = (i: number) => {
-    const target = +(i * GLASS).toFixed(2);
-    setWater(day.water === target ? 0 : target);
-  };
-
-  const onProfileTap = () => {
-    if (on.onProfile) on.onProfile();
-    else Alert.alert(t("app_name"), t("coming_soon"));
-  };
-
-  const onScanTap = () => {
-    if (on.onScan) on.onScan();
-    else Alert.alert(t("app_name"), t("coming_soon"));
-  };
-
-  // ── insight ──
-
-  const insight = useMemo(() => {
-    if (totals.items === 0) {
-      return {
-        text: t("food_insight_empty").replace(
-          "{day}",
-          fmt.weekday(day.date),
-        ),
-        cta: null as null | { label: string; kcal: number; action: () => void },
-      };
-    }
-    if (totals.over > 0) {
-      return {
-        text: t("food_insight_over").replace("{n}", fmt.num(totals.over)),
-        cta: null,
-      };
-    }
-    const pct = Math.floor((totals.p / GOALS.p) * 100);
-    if (pct < 95) {
-      return {
-        text: t("food_insight_protein").replace("{pct}", String(pct)),
-        cta: {
-          label: t("food_add_yoghurt"),
-          kcal: foodById("greek-yoghurt").kcal,
-          action: () => addFood("snacks", "greek-yoghurt"),
-        },
-      };
-    }
-    return { text: t("food_insight_ok"), cta: null };
-  }, [totals, day, t, fmt, addFood]);
 
   return (
     <View className="flex-1" style={{ backgroundColor: pal.pageBg }}>
-      <ScrollView
-        contentContainerStyle={{
-          paddingTop: insets.top + 8,
-          paddingBottom: insets.bottom + 24,
-          paddingHorizontal: 16,
-          gap: 14,
+      {/* pt 13: on Android 15+ the IME does not resize the window
+          (edge-to-edge is enforced for targetSdk 36) — the KAV (behavior
+          "height") shrinks the viewport instead, so the list gains scroll
+          room equal to the keyboard height. It wraps the list only: the add
+          sheet keeps its own (unchanged) keyboard behaviour. Its onLayout is
+          forwarded to us and feeds `kavLiveRef` (the shrunken height = the
+          keyboard-top line). */}
+      <KeyboardAvoidingView
+        style={{ flex: 1 }}
+        behavior={Platform.OS === "ios" ? "padding" : "height"}
+        onLayout={(e) => {
+          const h = e.nativeEvent.layout.height;
+          kavLiveRef.current = h;
+          if (kbHeightRef.current <= 0) kavFullRef.current = h;
         }}
-        showsVerticalScrollIndicator={false}
       >
-        {/* header */}
-        <View
-          className="flex-row items-center justify-between"
-          style={{ marginTop: 4 }}
+        <ScrollView
+          ref={listRef}
+          style={{ flex: 1 }}
+          onScroll={(e) => {
+            scrollYRef.current = e.nativeEvent.contentOffset.y;
+          }}
+          contentContainerStyle={{
+            paddingTop: insets.top + 8,
+            paddingBottom: insets.bottom + 24,
+            paddingHorizontal: 16,
+            gap: 14,
+          }}
+          showsVerticalScrollIndicator={false}
+          // pt 13: keep taps on the inline form's buttons working while a field
+          // is focused (and let RN scroll a focused field above the keyboard).
+          keyboardShouldPersistTaps="handled"
         >
-          <View className="flex-1 pr-3">
+          {/* header (stage 6: no profile circle) */}
+          <View className="flex-1" style={{ marginTop: 4 }}>
             <RNText
               style={{ color: pal.muted, fontSize: 13, fontWeight: "500" }}
             >
@@ -680,116 +822,55 @@ export default function NutritionLogPattern({
               {isToday ? t("today") : fmt.weekday(day.date)}
             </RNText>
           </View>
-          <ProfileCircle pal={pal} onPress={onProfileTap} label={t("food_profile")} />
-        </View>
-
-        <WeekStrip
-          pal={pal}
-          days={days}
-          selected={selected}
-          onSelect={(i) => {
-            setSelected(i);
-            setExpandedId(null);
-          }}
-        />
-
-        {/* everything below re-mounts on day switch → count-ups and the ring
-            sweep replay, like the reference */}
-        <Animated.View
-          key={selected}
-          entering={FadeInDown.duration(240)}
-          className="gap-[14px]"
-        >
-          <SummaryCard pal={pal} day={day} totals={totals} />
-
-          {MEALS.map((m) => (
-            <MealSection
-              key={m}
-              pal={pal}
-              meal={m}
-              day={day}
-              total={mealTotal(day, m)}
-              expandedId={expandedId}
-              onToggle={(foodId) =>
-                setExpandedId((cur) => (cur === foodId ? null : foodId))
-              }
-              onAdd={() => setAddMeal(m)}
-              onEdit={(entry) => setEditTarget({ entry, meal: m })}
-              onDelete={deleteEntry}
-              isToday={isToday}
-              remaining={totals.remaining}
-            />
-          ))}
-
-          <WaterCard
+  
+          <WeekStrip
             pal={pal}
-            water={day.water}
-            onGlass={tapGlass}
+            days={days}
+            selected={selected}
+            onSelect={(i) => {
+              setSelected(i);
+              setEditingId(null);
+            }}
           />
-
-          <InsightCard pal={pal} eyebrow={t("food_ripe")} text={insight.text} cta={insight.cta} />
-        </Animated.View>
-      </ScrollView>
+  
+          {/* everything below re-mounts on day switch → count-ups and the ring
+              sweep replay, like the reference */}
+          <Animated.View
+            key={selected}
+            entering={FadeInDown.duration(240)}
+            className="gap-[14px]"
+          >
+            <SummaryCard pal={pal} totals={totals} />
+  
+            <FoodSection
+              pal={pal}
+              day={day}
+              totals={totals}
+              isToday={isToday}
+              editingId={editingId}
+              onEditingToggle={handleEditingToggle}
+              onAdd={() => setAddOpen(true)}
+              onUpdate={handleUpdate}
+              onError={notify}
+              onFieldFocus={requestFieldVisible}
+              onDelete={handleDelete}
+            />
+          </Animated.View>
+        </ScrollView>
+      </KeyboardAvoidingView>
 
       <AddFoodSheet
-        open={addMeal !== null}
-        meal={addMeal}
+        open={addOpen}
         remaining={totals.remaining}
         days={days}
         pal={pal}
-        onClose={() => setAddMeal(null)}
-        onQuickAdd={(foodId) => {
-          if (addMeal) {
-            addFood(addMeal, foodId);
-            setAddMeal(null);
-          }
-        }}
-        onScan={onScanTap}
-      />
-
-      <EditEntrySheet
-        open={editTarget !== null}
-        target={editTarget}
-        pal={pal}
-        onClose={() => setEditTarget(null)}
-        onSave={(sourceMeal, foodId, qty, meal) =>
-          updateEntry(sourceMeal, foodId, { qty, meal })
-        }
+        keyboardTop={kbTop}
+        topInset={insets.top}
+        onClose={() => setAddOpen(false)}
+        onAdd={handleAdd}
+        onError={notify}
       />
     </View>
-  );
-}
-
-// ─── Profile circle ─────────────────────────────────────────────────────────
-
-function ProfileCircle({
-  pal,
-  onPress,
-  label,
-}: {
-  pal: Palette;
-  onPress: () => void;
-  label: string;
-}) {
-  return (
-    <GButton
-      size="icon"
-      onPress={onPress}
-      accessibilityLabel={label}
-      className="h-[42px] w-[42px] rounded-full"
-      style={{ backgroundColor: pal.brandTint }}
-    >
-      <GAvatar
-        className="h-10 w-10 rounded-full"
-        style={{ backgroundColor: pal.brand }}
-      >
-        <GAvatarFallbackText
-          style={{ color: pal.dark ? "#141710" : "#FFFFFF", fontSize: 14 }}
-        >
-          M
-        </GAvatarFallbackText>
-      </GAvatar>
-    </GButton>
   );
 }
 
@@ -896,11 +977,9 @@ function DayTab({
 
 function SummaryCard({
   pal,
-  day,
   totals,
 }: {
   pal: Palette;
-  day: DayData;
   totals: ReturnType<typeof dayTotals>;
 }) {
   const { t } = useLocale();
@@ -932,7 +1011,6 @@ function SummaryCard({
         <View className="flex-1 justify-center" style={{ gap: 8 }}>
           <StatRow label={t("food_goal")} value={fmt.num(GOAL_KCAL)} unit={t("kcal")} pal={pal} />
           <StatRow label={t("food_eaten")} value={fmt.num(eatenAnim)} unit={t("kcal")} pal={pal} />
-          <StatRow label={t("food_burned")} value={fmt.num(day.burned)} unit={t("kcal")} pal={pal} />
         </View>
       </View>
 
@@ -1080,86 +1158,78 @@ function MacroBar({
   );
 }
 
-// ─── Meal section ───────────────────────────────────────────────────────────
+// ─── Food section (single chronological list, stage 6) ──────────────────────
 
-function MealSection({
+function FoodSection({
   pal,
-  meal,
   day,
-  total,
-  expandedId,
-  onToggle,
-  onAdd,
-  onEdit,
-  onDelete,
+  totals,
   isToday,
-  remaining,
+  editingId,
+  onEditingToggle,
+  onAdd,
+  onUpdate,
+  onError,
+  onFieldFocus,
+  onDelete,
 }: {
   pal: Palette;
-  meal: MealId;
   day: DayData;
-  total: number;
-  expandedId: string | null;
-  onToggle: (foodId: string) => void;
-  onAdd: () => void;
-  onEdit: (entry: DayEntry) => void;
-  onDelete: (foodId: string) => void;
+  totals: ReturnType<typeof dayTotals>;
   isToday: boolean;
-  remaining: number;
+  /** the row currently expanded for inline editing. */
+  editingId: string | null;
+  onEditingToggle: (entry: FoodLogEntry) => void;
+  onAdd: () => void;
+  onUpdate: (entry: FoodLogEntry, patch: FoodUpdatePatch) => Promise<void>;
+  onError: (node: React.ReactNode) => void;
+  /** a text field focused (its window `pageY` + height) — scroll it above the
+      keyboard when the IME shows. */
+  onFieldFocus: (pageY: number, height: number) => void;
+  onDelete: (entry: FoodLogEntry) => void;
 }) {
   const { t } = useLocale();
   const fmt = useFmt();
   const plural = usePlural();
-  const unitWord = useUnitWord();
 
-  const entries = day.meals[meal];
-  const name = t(`food_${meal}`);
-  const meta =
-    entries.length > 0
-      ? `${LOGGED_TIMES[meal]} · ${entries.length} ${plural(
-          entries.length,
-          t("food_item_one"),
-          t("food_item_few"),
-          t("food_item_many"),
-        )}`
-      : `${t("food_usually")} ${USUAL_TIMES[meal]}`;
-
-  const hint =
-    meal === "dinner" && isToday && remaining > 0
-      ? t("food_hint_dinner_left").replace("{n}", fmt.num(remaining))
-      : t(`food_hint_${meal}`);
+  const entries = day.entries;
 
   return (
     <View>
       <View className="flex-row items-center justify-between">
         <View className="flex-1 pr-2">
           <RNText style={{ color: pal.strong, fontSize: 16.5, fontWeight: "700" }}>
-            {name}
+            {t("food_log")}
           </RNText>
-          <RNText style={{ color: pal.muted, fontSize: 12.5, marginTop: 1 }}>
-            {meta}
-          </RNText>
+          {entries.length > 0 && (
+            <RNText style={{ color: pal.muted, fontSize: 12.5, marginTop: 1 }}>
+              {entries.length}{" "}
+              {plural(entries.length, t("food_item_one"), t("food_item_few"), t("food_item_many"))}
+            </RNText>
+          )}
         </View>
         {entries.length > 0 && (
           <RNText style={{ color: pal.strong, fontSize: 14, fontWeight: "700" }}>
-            {fmt.num(total)}{" "}
+            {fmt.num(totals.kcal)}{" "}
             <RNText style={{ color: pal.muted, fontSize: 11, fontWeight: "500" }}>
               {t("kcal")}
             </RNText>
           </RNText>
         )}
-        <GButton
-          size="pill"
-          onPress={onAdd}
-          accessibilityLabel={`${t("food_add_food_to")} ${name}`}
-          className="ml-2"
-          style={{ backgroundColor: pal.brandTint }}
-        >
-          <Plus size={13} color={pal.brand} strokeWidth={2.6} />
-          <GButtonText style={{ color: pal.brand, fontWeight: "700" }}>
-            {t("add")}
-          </GButtonText>
-        </GButton>
+        {isToday && (
+          <GButton
+            size="pill"
+            onPress={onAdd}
+            accessibilityLabel={t("food_add_food")}
+            className="ml-2"
+            style={{ backgroundColor: pal.brandTint }}
+          >
+            <Plus size={13} color={pal.brand} strokeWidth={2.6} />
+            <GButtonText style={{ color: pal.brand, fontWeight: "700" }}>
+              {t("add")}
+            </GButtonText>
+          </GButton>
+        )}
       </View>
 
       <View style={{ marginTop: 10, gap: 8 }}>
@@ -1171,330 +1241,515 @@ function MealSection({
               {t("food_nothing")}
             </RNText>
             <RNText style={{ color: pal.muted, fontSize: 12.5, marginTop: 2 }}>
-              {hint}
+              {t("food_empty_hint")}
             </RNText>
-            <GButton
-              size="lg"
-              onPress={onAdd}
-              accessibilityLabel={`${t("food_add_food_to")} ${name}`}
-              className="w-full mt-3"
-              style={{ backgroundColor: pal.brandTint }}
-            >
-              <Plus size={15} color={pal.brand} strokeWidth={2.6} />
-              <GButtonText
-                style={{ color: pal.brand, fontWeight: "700", fontSize: 13 }}
+            {isToday && (
+              <GButton
+                size="lg"
+                onPress={onAdd}
+                accessibilityLabel={t("food_add_food")}
+                className="w-full mt-3"
+                style={{ backgroundColor: pal.brandTint }}
               >
-                {t("food_add_food_to")} {name}
-              </GButtonText>
-            </GButton>
+                <Plus size={15} color={pal.brand} strokeWidth={2.6} />
+                <GButtonText
+                  style={{ color: pal.brand, fontWeight: "700", fontSize: 13 }}
+                >
+                  {t("food_add_food")}
+                </GButtonText>
+              </GButton>
+            )}
           </View>
         ) : (
-          entries.map((e) => {
-            const food = foodById(e.foodId);
-            const v = entryValues(e);
-            const expanded = expandedId === `${meal}:${e.foodId}`;
-            const Icon = food.icon;
-            const word = unitWord(e.qty, food.unit);
-            return (
-              <View key={e.foodId} className="overflow-hidden rounded-2xl">
-                <GButton
-                  size="icon"
-                  onPress={() => onToggle(`${meal}:${e.foodId}`)}
-                  accessibilityLabel={`${food.name}, ${e.qty} ${word}, ${v.kcal} ${t("kcal")}`}
-                  className="h-[56px] w-full rounded-2xl"
-                  style={{
-                    backgroundColor: pal.card,
-                    borderWidth: 1,
-                    borderColor: pal.hairline,
-                  }}
-                >
-                  <FoodTile color={food.color} pal={pal}>
-                    <Icon size={18} color={food.color} strokeWidth={2.1} />
-                  </FoodTile>
-                  <View className="flex-1" style={{ marginLeft: 10 }}>
-                    <RNText
-                      style={{
-                        color: pal.strong,
-                        fontSize: 14,
-                        fontWeight: "600",
-                      }}
-                    >
-                      {food.name}
-                    </RNText>
-                    <View
-                      className="flex-row items-center"
-                      style={{ marginTop: 2, gap: 4 }}
-                    >
-                      <RNText style={{ color: pal.muted, fontSize: 12.5 }}>
-                        {fmt.num1(e.qty)} {word}
-                      </RNText>
-                      <RNText style={{ color: pal.faint, fontSize: 10 }}>
-                        ·
-                      </RNText>
-                      <RNText
-                        style={{
-                          color: pal.protein,
-                          fontSize: 11.5,
-                          fontWeight: "600",
-                        }}
-                      >
-                        P {fmt.num1(v.p)}
-                      </RNText>
-                      <RNText
-                        style={{
-                          color: pal.carbs,
-                          fontSize: 11.5,
-                          fontWeight: "600",
-                        }}
-                      >
-                        C {fmt.num1(v.c)}
-                      </RNText>
-                      <RNText
-                        style={{
-                          color: pal.fat,
-                          fontSize: 11.5,
-                          fontWeight: "600",
-                        }}
-                      >
-                        F {fmt.num1(v.f)}
-                      </RNText>
-                    </View>
-                  </View>
-                  {expanded ? (
-                    <View className="flex-row" style={{ gap: 6 }}>
-                      <GButton
-                        size="sm"
-                        onPress={() => onEdit(e)}
-                        accessibilityLabel={`${t("edit")} ${food.name}`}
-                        style={{ backgroundColor: pal.nested }}
-                      >
-                        <Pencil size={13} color={pal.strong} />
-                        <GButtonText style={{ color: pal.strong, fontWeight: "600" }}>
-                          {t("edit")}
-                        </GButtonText>
-                      </GButton>
-                      <GButton
-                        size="sm"
-                        onPress={() => onDelete(e.foodId)}
-                        accessibilityLabel={`${t("delete")} ${food.name}`}
-                        style={{
-                          backgroundColor: "transparent",
-                          borderColor: pal.danger,
-                          borderWidth: 1,
-                        }}
-                      >
-                        <Trash2 size={13} color={pal.danger} />
-                        <GButtonText style={{ color: pal.danger, fontWeight: "600" }}>
-                          {t("delete")}
-                        </GButtonText>
-                      </GButton>
-                    </View>
-                  ) : (
-                    <RNText
-                      style={{ color: pal.strong, fontSize: 14, fontWeight: "700" }}
-                    >
-                      {v.kcal}
-                      <RNText
-                        style={{ color: pal.muted, fontSize: 11, fontWeight: "500" }}
-                      >{" "}
-                        {t("kcal")}
-                      </RNText>
-                    </RNText>
-                  )}
-                </GButton>
-              </View>
-            );
-          })
+          entries.map((e) => (
+            <FoodRow
+              key={e.id}
+              entry={e}
+              pal={pal}
+              expanded={editingId === e.id}
+              onExpandToggle={() => onEditingToggle(e)}
+              onSave={(patch) => onUpdate(e, patch)}
+              onError={onError}
+              onFieldFocus={onFieldFocus}
+              onDelete={() => onDelete(e)}
+              fmt={fmt}
+            />
+          ))
         )}
       </View>
     </View>
   );
 }
 
-function FoodTile({
-  color,
+function FoodRow({
+  entry,
   pal,
-  children,
+  expanded,
+  onExpandToggle,
+  onSave,
+  onError,
+  onFieldFocus,
+  onDelete,
+  fmt,
 }: {
-  color: string;
+  entry: FoodLogEntry;
   pal: Palette;
-  children: React.ReactNode;
-}) {
-  return (
-    <View
-      className="items-center justify-center rounded-xl"
-      style={{
-        width: 40,
-        height: 40,
-        backgroundColor: tint(color, pal.dark ? 0.2 : 0.15),
-      }}
-    >
-      {children}
-    </View>
-  );
-}
-
-// ─── Water card ─────────────────────────────────────────────────────────────
-
-function WaterCard({
-  pal,
-  water,
-  onGlass,
-}: {
-  pal: Palette;
-  water: number;
-  onGlass: (i: number) => void;
+  /** inline-edit state — the row is expanded with its form (pt 12/13). */
+  expanded: boolean;
+  onExpandToggle: () => void;
+  onSave: (patch: FoodUpdatePatch) => Promise<void>;
+  onError: (node: React.ReactNode) => void;
+  onFieldFocus: (pageY: number, height: number) => void;
+  onDelete: () => void;
+  fmt: ReturnType<typeof useFmt>;
 }) {
   const { t } = useLocale();
-  const plural = usePlural();
-  const glasses = Math.round(water / GLASS);
-  const left = 8 - glasses;
-  const litres = water.toLocaleString("en-US", {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  });
-  return (
-    <View
-      className="rounded-3xl p-4"
-      style={{ backgroundColor: pal.card, borderWidth: 1, borderColor: pal.hairline }}
-    >
-      <View className="flex-row items-center justify-between">
-        <RNText style={{ color: pal.strong, fontSize: 16.5, fontWeight: "700" }}>
-          {t("food_water")}
-        </RNText>
-        <RNText style={{ color: pal.muted, fontSize: 12.5 }}>
-          <RNText style={{ color: pal.strong, fontWeight: "700" }}>
-            {litres}
-          </RNText>{" "}
-          {t("storage_of")} {WATER_GOAL} L
-        </RNText>
-      </View>
-      <RNText style={{ color: pal.muted, fontSize: 12.5, marginTop: 2 }}>
-        {left > 0
-          ? `${left} ${plural(
-              left,
-              t("food_glass_one"),
-              t("food_glass_few"),
-              t("food_glass_many"),
-            )} ${t("food_glasses_left")}`
-          : t("food_water_done")}
-      </RNText>
-      <View
-        className="flex-row items-center justify-center"
-        style={{ marginTop: 14, gap: 8 }}
-      >
-        {Array.from({ length: 8 }, (_, i) => (
-          <WaterGlass
-            key={i}
-            full={i < glasses}
-            pal={pal}
-            onPress={() => onGlass(i + 1)}
-            label={`${t("food_glass_one")} ${i + 1}`}
-          />
-        ))}
-      </View>
-    </View>
-  );
-}
+  // grams column: always grams (round 3 — portions/units are gone);
+  // nothing for entries stored without grams (the header shows "–").
+  const portion =
+    entry.grams != null ? `${entry.grams} ${t("grams")}` : "";
 
-function WaterGlass({
-  full,
-  pal,
-  onPress,
-  label,
-}: {
-  full: boolean;
-  pal: Palette;
-  onPress: () => void;
-  label: string;
-}) {
-  const fill = useSharedValue(full ? 1 : 0);
-  useEffect(() => {
-    fill.value = withSpring(full ? 1 : 0, SPRING);
-  }, [full, fill]);
-  const fillStyle = useAnimatedStyle(() => ({
-    transform: [{ translateY: (1 - fill.value) * 38 }],
+  // ── pt 12/13: expanded = inline editing (no popup block), animated ──────
+  // The card is always one container: the header line (tap toggles) + the
+  // form under it. The form sits in a clip wrapper whose height animates
+  // 0 ⇄ its measured content height (content fades with it), so the row
+  // grows/shrinks smoothly — accordion style. While closing, the form stays
+  // mounted until the spring has landed, then unmounts (state resets; it
+  // mounts fresh on every expand). Delete lives in the form's footer.
+  // Because the form lives in the page ScrollView, a focused field is
+  // scrolled above the keyboard by the page (see the KAV block).
+  const progress = useSharedValue(0); // 0 = collapsed, 1 = expanded
+  const formH = useSharedValue(0); // measured form content height
+  const [renderForm, setRenderForm] = React.useState(expanded);
+  // render-phase adjustment: expanding mounts the form immediately (before
+  // the first effect runs); collapsing never unmounts here — the form stays
+  // until the closing spring has landed (callback below)
+  if (expanded && !renderForm) {
+    setRenderForm(true);
+  }
+  const jsFormUnmount = React.useRef<() => void>(() => {});
+  React.useEffect(() => {
+    jsFormUnmount.current = () => setRenderForm(false);
+  }, []);
+  React.useEffect(() => {
+    if (expanded) {
+      progress.value = withSpring(1, SPRING);
+    } else if (renderForm) {
+      progress.value = withSpring(0, SPRING, () => {
+        "worklet";
+        runOnJS(jsFormUnmount.current)();
+      });
+    }
+  }, [expanded, renderForm, progress]);
+
+  const formClip = useAnimatedStyle(() => ({
+    height: Math.max(0, formH.value * progress.value),
   }));
+  const formFade = useAnimatedStyle(() => ({ opacity: progress.value }));
+
   return (
-    <GButton
-      size="icon"
-      onPress={onPress}
-      accessibilityLabel={`${label}, ${full ? "full" : "empty"}`}
-      className="h-[38px] w-7 overflow-hidden rounded-lg"
+    <View
       style={{
-        borderWidth: 1.5,
-        borderColor: full ? pal.water : pal.track,
-        backgroundColor: "transparent",
+        borderRadius: 16,
+        overflow: "hidden",
+        backgroundColor: pal.card,
+        borderWidth: 1,
+        borderColor: pal.hairline,
       }}
     >
-      <Animated.View
-        style={[
-          {
-            position: "absolute",
-            top: 0,
-            left: 0,
-            width: 28,
-            height: 38,
-            backgroundColor: pal.water,
-          },
-          fillStyle,
-        ]}
-      />
-    </GButton>
+      <GButton
+        size="icon"
+        // tap opens inline editing (or closes it); delete lives in the form.
+        onPress={onExpandToggle}
+        accessibilityLabel={`${entry.title}, ${entry.time}, ${entry.kcal} ${t("kcal")}`}
+        accessibilityState={{ expanded }}
+        className="h-[56px] w-full px-3"
+        style={{ backgroundColor: "transparent" }}
+      >
+        <RowHeader
+          entry={entry}
+          pal={pal}
+          portion={portion}
+          fmt={fmt}
+        />
+      </GButton>
+      {renderForm && (
+        <Animated.View style={[{ overflow: "hidden" }, formClip]}>
+          {/* Content is absolutely positioned so its intrinsic height is
+              measured independently of the clip's animated height — a plain
+              child of a height-0 overflow-hidden box is measured at 0, which
+              would pin the animation target at 0. The clip still reveals/hides
+              it via overflow: hidden. */}
+          <Animated.View
+            style={[
+              { position: "absolute", top: 0, left: 0, right: 0 },
+              formFade,
+            ]}
+            onLayout={(e) => {
+              formH.value = e.nativeEvent.layout.height;
+            }}
+          >
+            <FoodRowEditForm
+              entry={entry}
+              pal={pal}
+              onSave={onSave}
+              onDelete={onDelete}
+              onError={onError}
+              onFieldFocus={onFieldFocus}
+              onCancel={onExpandToggle}
+            />
+          </Animated.View>
+        </Animated.View>
+      )}
+    </View>
   );
 }
 
-// ─── Insight card ───────────────────────────────────────────────────────────
-
-function InsightCard({
+/**
+ * The row's display line — round 5: the food tile is GONE, the TIME takes
+ * its place (left column, highlighted in the brand/lime color — the user's
+ * choice) and the GRAMS move out of the sub-line into their own right-hand
+ * column before the kcal value. Title + macros (P/C/F) stay in the middle.
+ * It is the header of every row (collapsed and expanded inline-editing), so
+ * the two states never drift apart.
+ */
+function RowHeader({
+  entry,
   pal,
-  eyebrow,
-  text,
-  cta,
+  portion,
+  fmt,
 }: {
+  entry: FoodLogEntry;
   pal: Palette;
-  eyebrow: string;
-  text: string;
-  cta: { label: string; kcal: number; action: () => void } | null;
+  portion: string;
+  fmt: ReturnType<typeof useFmt>;
 }) {
   const { t } = useLocale();
   return (
-    <View
-      className="rounded-[22px] p-4"
-      style={{ backgroundColor: pal.card, borderWidth: 1, borderColor: pal.hairline }}
-    >
+    <View className="flex-row items-center w-full">
+      {/* time replaces the food tile: fixed-width column, brand lime */}
       <RNText
         style={{
           color: pal.brand,
-          fontSize: 11,
+          fontSize: 12.5,
           fontWeight: "700",
-          textTransform: "uppercase",
-          letterSpacing: 0.6,
+          width: 42,
         }}
       >
-        {eyebrow}
+        {entry.time}
+      </RNText>
+      <View className="flex-1" style={{ marginLeft: 6 }}>
+        <RNText
+          numberOfLines={1}
+          style={{ color: pal.strong, fontSize: 14, fontWeight: "600" }}
+        >
+          {entry.title}
+        </RNText>
+        <View
+          className="flex-row items-center"
+          style={{ marginTop: 2, gap: 4 }}
+        >
+          <RNText
+            style={{
+              color: pal.protein,
+              fontSize: 11.5,
+              fontWeight: "600",
+            }}
+          >
+            P {fmt.num1(entry.p)}
+          </RNText>
+          <RNText
+            style={{ color: pal.carbs, fontSize: 11.5, fontWeight: "600" }}
+          >
+            C {fmt.num1(entry.c)}
+          </RNText>
+          <RNText style={{ color: pal.fat, fontSize: 11.5, fontWeight: "600" }}>
+            F {fmt.num1(entry.f)}
+          </RNText>
+        </View>
+      </View>
+      {/* grams — their own column (user): right-aligned, fixed width so
+          the kcal column stays aligned; legacy rows without grams show "–" */}
+      <RNText
+        numberOfLines={1}
+        style={{
+          width: 56,
+          textAlign: "right",
+          color: portion ? pal.muted : pal.faint,
+          fontSize: 12.5,
+        }}
+      >
+        {portion || "–"}
       </RNText>
       <RNText
-        style={{ color: pal.strong, fontSize: 13.5, marginTop: 6, lineHeight: 19 }}
+        style={{
+          color: pal.strong,
+          fontSize: 14,
+          fontWeight: "700",
+          marginLeft: 8,
+        }}
       >
-        {text}
+        {fmt.num(entry.kcal)}
+        <RNText
+          style={{ color: pal.muted, fontSize: 11, fontWeight: "500" }}
+        >{" "}
+          {t("kcal")}
+        </RNText>
       </RNText>
-      {cta && (
-        <GButton
-          size="pill"
-          onPress={cta.action}
-          accessibilityLabel={`${cta.label}, ${cta.kcal} ${t("kcal")}`}
-          className="self-start mt-3"
-          style={{ backgroundColor: pal.brandTint }}
+    </View>
+  );
+}
+
+/**
+ * Inline editing form (pt 13) — the content the edit sheet used to hold,
+ * now mounted inside the expanded row. Round 3: grams are the only
+ * quantity and the name is editable for **every** entry (catalogue and
+ * non-catalogue alike); the kcal/100 g line follows the live name — a name
+ * that still matches the catalogue re-derives values from grams, a renamed
+ * entry leaves the catalogue and re-estimates via AI when the grams
+ * change. A focused field scrolls the whole form above the keyboard (the
+ * page's KAV logic targets the footer — round 2).
+ */
+function FoodRowEditForm({
+  entry,
+  pal,
+  onSave,
+  onDelete,
+  onError,
+  onFieldFocus,
+  onCancel,
+}: {
+  entry: FoodLogEntry;
+  pal: Palette;
+  onSave: (patch: FoodUpdatePatch) => Promise<void>;
+  /** the page's per-id delete — the in-form Delete button (pt 12). */
+  onDelete: () => void;
+  onError: (node: React.ReactNode) => void;
+  onFieldFocus: (pageY: number, height: number) => void;
+  onCancel: () => void;
+}) {
+  const { t } = useLocale();
+  const food = entry.catalog ?? null;
+
+  // Delete confirmation (pt 12): the small square Delete button arms a
+  // confirm state; the footer switches to Отмена / "Удалить точно?" and the
+  // second tap deletes. It disarms itself after 3 s.
+  const [confirmingDelete, setConfirmingDelete] = React.useState(false);
+  React.useEffect(() => {
+    if (!confirmingDelete) return;
+    const tmo = setTimeout(() => setConfirmingDelete(false), 3000);
+    return () => clearTimeout(tmo);
+  }, [confirmingDelete]);
+
+  // On focus, report the FOOTER's window position (the form's bottom) so the
+  // page scrolls the whole form — header + fields + buttons — above the
+  // keyboard (pt 13). With the focused field as the target, the footer sat
+  // below it, i.e. behind the IME, and the buttons were untappable.
+  const focusField = () => {
+    footerRef.current?.measureInWindow((_x, y, _width, height) => {
+      onFieldFocus(y, height);
+    });
+  };
+
+  // The form mounts fresh on every expansion, so seeding once from `entry`
+  // is the whole session — no last-target tracking like the old sheet needed.
+  // Round 3: grams are the only quantity — one grams field for catalogue
+  // and non-catalogue entries alike (the unit/portion mode is gone). The
+  // name field is on EVERY entry (round 3 follow-up): renaming an entry
+  // out of the catalogue turns it into an AI-estimated one.
+  const [title, setTitle] = useState(entry.title);
+  const [gramsStr, setGramsStr] = useState(
+    entry.grams != null
+      ? String(entry.grams)
+      : food
+        ? String(food.grams)
+        : "",
+  );
+  const [busy, setBusy] = useState(false);
+
+  // the form's footer (the scroll target above the keyboard — the whole
+  // form, not just the focused field; round-2 fix).
+  const footerRef = React.useRef<ViewInstance>(null);
+
+  // "changed" only when the user typed a non-empty value that differs from
+  // the stored one — an empty grams field means "keep the original grams".
+  // Applies to every entry (round 3: grams are the only quantity).
+  const gramsNum =
+    gramsStr.trim() === ""
+      ? null
+      : Math.max(
+          1,
+          Math.round(Number.parseFloat(gramsStr.replace(",", ".")) || 0),
+        );
+  const gramsChanged = gramsNum != null && gramsNum !== entry.grams;
+  const titleChanged = title.trim() !== "" && title.trim() !== entry.title;
+  const noChange = !gramsChanged && !titleChanged;
+  // live catalogue match against the (editable) name — the kcal/100 g
+  // line follows the current text; renaming away from the catalogue makes
+  // it disappear (the entry becomes AI-estimated on save).
+  const matched = matchCatalog(title);
+  const per100 = matched
+    ? Math.round((matched.kcal / matched.grams) * 100)
+    : null;
+
+  const save = async () => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      // one path for every entry: grams (an empty field keeps the stored
+      // value). Catalogue values re-derive from grams; non-catalogue
+      // re-estimates via AI when the grams actually change.
+      const g = gramsNum ?? entry.grams;
+      if (g == null) return;
+      await onSave({ title: title.trim() || entry.title, grams: g });
+    } catch {
+      // re-estimate failed (offline / server): keep the form, error toast.
+      onError(
+        <GToast style={toastStyle(pal)}>
+          <GToastTitle style={{ color: pal.danger }}>
+            {t("food_ai_failed")}
+          </GToastTitle>
+        </GToast>,
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const inputStyle = {
+    backgroundColor: pal.nested,
+    borderWidth: 1,
+    borderColor: pal.hairline,
+  } as const;
+
+  return (
+    <View className="px-3" style={{ paddingTop: 10, paddingBottom: 14 }}>
+      <Eyebrow text={t("food_name_ph")} pal={pal} />
+      <View>
+        <GInput className="mt-2" style={inputStyle}>
+          <GInputField
+            placeholder={t("food_name_ph")}
+            placeholderTextColor={pal.faint}
+            style={{ color: pal.strong }}
+            value={title}
+            onChangeText={setTitle}
+            onFocus={focusField}
+          />
+        </GInput>
+      </View>
+      <Eyebrow text={t("food_grams_label")} pal={pal} />
+      <View>
+        <GInput className="mt-2" style={inputStyle}>
+          <GInputField
+            placeholder={t("food_grams_ph")}
+            placeholderTextColor={pal.faint}
+            keyboardType="numeric"
+            style={{ color: pal.strong }}
+            value={gramsStr}
+            onChangeText={setGramsStr}
+            onFocus={focusField}
+          />
+        </GInput>
+      </View>
+      {per100 != null && (
+        <RNText
+          style={{
+            color: pal.muted,
+            fontSize: 12,
+            marginTop: 6,
+            textAlign: "center",
+          }}
         >
-          <Plus size={13} color={pal.brand} strokeWidth={2.6} />
-          <GButtonText style={{ color: pal.brand, fontWeight: "700" }}>
-            {cta.label}
-          </GButtonText>
-          <GButtonText style={{ color: pal.muted, fontWeight: "600" }}>
-            {cta.kcal} {t("kcal")}
-          </GButtonText>
-        </GButton>
+          {per100} {t("food_per100g")}
+        </RNText>
+      )}
+      {busy && gramsChanged && !matched && (
+        <RNText
+          style={{
+            color: pal.muted,
+            fontSize: 12,
+            marginTop: 6,
+            textAlign: "center",
+          }}
+        >
+          {t("food_ai_estimating")}
+        </RNText>
+      )}
+
+      {confirmingDelete ? (
+        // armed by the small Delete icon: "Отмена" drops back to the normal
+        // footer, the danger button confirms (second tap) the delete.
+        <View className="flex-row" style={{ marginTop: 14, gap: 10 }}>
+          <GButton
+            size="lg"
+            onPress={() => setConfirmingDelete(false)}
+            accessibilityLabel={t("cancel")}
+            className="flex-1"
+            style={{ backgroundColor: pal.nested }}
+          >
+            <GButtonText style={{ color: pal.strong, fontWeight: "700" }}>
+              {t("cancel")}
+            </GButtonText>
+          </GButton>
+          <GButton
+            size="lg"
+            onPress={onDelete}
+            disabled={busy}
+            accessibilityLabel={`${t("food_delete_confirm")} ${entry.title}`}
+            className="flex-[2]"
+            style={{ backgroundColor: pal.danger }}
+          >
+            <GButtonText style={{ color: "#FFFFFF", fontWeight: "700" }}>
+              {t("food_delete_confirm")}
+            </GButtonText>
+          </GButton>
+        </View>
+      ) : (
+        <View
+          ref={footerRef}
+          className="flex-row items-center"
+          style={{ marginTop: 14, gap: 10 }}
+        >
+          <GButton
+            size="lg"
+            onPress={onCancel}
+            accessibilityLabel={t("cancel")}
+            className="flex-1"
+            style={{ backgroundColor: pal.nested }}
+          >
+            <GButtonText style={{ color: pal.strong, fontWeight: "700" }}>
+              {t("cancel")}
+            </GButtonText>
+          </GButton>
+          <GButton
+            size="lg"
+            onPress={save}
+            disabled={busy || noChange}
+            accessibilityLabel={t("food_save")}
+            className="flex-1"
+            style={{ backgroundColor: pal.brand }}
+          >
+            <GButtonText
+              style={{
+                color: pal.dark ? "#141710" : "#FFFFFF",
+                fontWeight: "800",
+              }}
+            >
+              {t("save")}
+            </GButtonText>
+          </GButton>
+          {/* small square delete (icon only) — arms the confirm state */}
+          <GButton
+            size="icon"
+            onPress={() => setConfirmingDelete(true)}
+            disabled={busy}
+            accessibilityLabel={`${t("delete")} ${entry.title}`}
+            className="h-11 w-11 shrink-0 rounded-xl"
+            style={{ backgroundColor: pal.danger }}
+          >
+            <Trash2 size={17} color="#FFFFFF" />
+          </GButton>
+        </View>
       )}
     </View>
   );
@@ -1502,11 +1757,11 @@ function InsightCard({
 
 // ─── Sheet shell (gluestack Overlay + Reanimated motion) ────────────────────
 // The gluestack BottomSheet build requires @gorhom/bottom-sheet (a native
-// module, not installed here) — a full native rebuild. This stage keeps the
-// JS-only rebuild, so the sheet shell (spring + drag + backdrop) is custom;
-// the overlay primitive it sits on is gluestack's `Overlay` (the provider is
-// mounted at the root). Sheets stay mounted through their close animation,
-// so the parent keeps them rendered and toggles `open`.
+// module, not installed here) — a full native rebuild. The sheet shell
+// (spring + drag + backdrop) is custom; the overlay primitive it sits on is
+// gluestack's `Overlay` (the provider is mounted at the root). Sheets stay
+// mounted through their close animation, so the parent keeps them rendered
+// and toggles `open`.
 
 function Sheet({
   open,
@@ -1514,15 +1769,35 @@ function Sheet({
   pal,
   header,
   children,
+  height,
+  bottom,
+  hideGrabber,
 }: {
   open: boolean;
   onClose: () => void;
   pal: Palette;
   header: React.ReactNode;
   children: React.ReactNode;
+  /** optional fixed content height — children may then use flex-1 */
+  height?: number;
+  /**
+   * offset from the screen bottom (the gluestack Overlay is full-screen
+   * absolute, so screen coordinates). Round 3: while the IME is up the add
+   * sheet lifts its bottom edge to the keyboard top — then its inner
+   * ScrollView ends exactly at the keyboard and the recent list can
+   * actually scroll (a full-screen sheet hid ~1000 px of its viewport
+   * behind the IME, so a short list was judged "not scrollable").
+   */
+  bottom?: number;
+  /**
+   * round 4: hide the grabber handle — when the sheet reaches the screen
+   * top the handle would sit under the status bar (next to the punch-hole
+   * camera) where it is meaningless and collides with the clock/icons.
+   */
+  hideGrabber?: boolean;
 }) {
   const [mounted, setMounted] = useState(open);
-  const height = useSharedValue(640);
+  const heightRef = useSharedValue(640);
   const offset = useSharedValue(760); // 0 = fully open
   const backdrop = useSharedValue(0);
   const drag = useSharedValue(0);
@@ -1553,14 +1828,14 @@ function Sheet({
       return () => cancelAnimationFrame(id);
     }
     if (!mounted) return;
-    offset.value = withSpring(height.value, SPRING);
+    offset.value = withSpring(heightRef.value, SPRING);
     backdrop.value = withTiming(0, {
       duration: 200,
       easing: Easing.in(Easing.quad),
     });
     const id = setTimeout(() => setMounted(false), 420);
     return () => clearTimeout(id);
-  }, [open, mounted, offset, backdrop, height]);
+  }, [open, mounted, offset, backdrop, heightRef]);
 
   const gesture = usePanGesture({
     onActivate: () => {
@@ -1599,25 +1874,29 @@ function Sheet({
             backgroundColor: pal.card,
             borderTopLeftRadius: 24,
             borderTopRightRadius: 24,
+            ...(height != null ? { height } : null),
+            ...(bottom != null ? { bottom } : null),
           },
           contentStyle,
         ]}
         onLayout={(e) => {
-          height.value = e.nativeEvent.layout.height;
+          heightRef.value = e.nativeEvent.layout.height;
         }}
       >
         <GestureDetector gesture={gesture}>
           <Animated.View>
-            <View className="items-center" style={{ paddingTop: 8, paddingBottom: 2 }}>
-              <View
-                style={{
-                  width: 36,
-                  height: 4,
-                  borderRadius: 2,
-                  backgroundColor: pal.track,
-                }}
-              />
-            </View>
+            {!hideGrabber && (
+              <View className="items-center" style={{ paddingTop: 8, paddingBottom: 2 }}>
+                <View
+                  style={{
+                    width: 36,
+                    height: 4,
+                    borderRadius: 2,
+                    backgroundColor: pal.track,
+                  }}
+                />
+              </View>
+            )}
             {header}
           </Animated.View>
         </GestureDetector>
@@ -1627,41 +1906,53 @@ function Sheet({
   );
 }
 
-// ─── Add-food sheet ─────────────────────────────────────────────────────────
+// ─── Add-food sheet (stage 6: name + grams → AI; recent list; no barcode,
+//     no tabs. Round 3: a recent-item tap PREFILLS the name field (no
+//     instant add); with the keyboard open the sheet spans exactly the
+//     space above it. Round 4: the header inputs (name + grams + Add) sit
+//     on ONE row to save vertical space; "recent" is a wrapping TAG CLOUD
+//     (name + kcal/100 g, no scroll); in top mode the header pads to just
+//     below the status bar (safe-area top inset) + no grabber.) ─────────
 
 function AddFoodSheet({
   open,
-  meal,
   remaining,
   days,
   pal,
+  keyboardTop,
+  topInset,
   onClose,
-  onQuickAdd,
-  onScan,
+  onAdd,
+  onError,
 }: {
   open: boolean;
-  meal: MealId | null;
   remaining: number;
   days: DayData[];
   pal: Palette;
+  /**
+   * window y of the keyboard top (DIPs) while the IME is open, null when it
+   * is closed — while the IME is up the sheet goes full-height, so the
+   * bottom-anchored sheet occupies the whole space above the keyboard
+   * (title, both inputs, Add button and the recent list all stay visible);
+   * closed it is the default 62 % bottom sheet.
+   */
+  keyboardTop: number | null;
+  /**
+   * safe-area top inset (status bar + camera cutout height, DIPs). In top
+   * mode the sheet starts at the screen top — the header pads itself down
+   * to just below the status bar with this value (a fixed 24 pt sat
+   * "flush against the camera", a 140 pt pad was "too low" — user reports).
+   */
+  topInset: number;
   onClose: () => void;
-  onQuickAdd: (foodId: string) => void;
-  onScan: () => void;
+  onAdd: (food: { title: string; grams: number }) => Promise<void>;
+  onError: (node: React.ReactNode) => void;
 }) {
   const { t } = useLocale();
   const fmt = useFmt();
-  const unitWord = useUnitWord();
-  const [tab, setTab] = useState("recent");
   const [query, setQuery] = useState("");
-
-  // The sheet stays mounted through its close animation — keep the last
-  // non-null meal so the header does not flicker to a default while it
-  // slides out. Adjusted during render, keyed on the prop change.
-  const [lastMeal, setLastMeal] = useState<MealId>("breakfast");
-  if (meal && meal !== lastMeal) {
-    setLastMeal(meal);
-  }
-  const shownMeal = lastMeal;
+  const [grams, setGrams] = useState("");
+  const [busy, setBusy] = useState(false);
 
   // Reset the form when a new session opens (the sheet stays mounted across
   // close animations, so `open` is the session boundary). Adjusting state
@@ -1670,62 +1961,115 @@ function AddFoodSheet({
   if (open !== prevOpen) {
     setPrevOpen(open);
     if (open) {
-      setTab("recent");
       setQuery("");
+      setGrams("");
+      setBusy(false);
     }
   }
 
-  // Most-recently logged first (across the week), deduped.
-  const recent = useMemo(() => {
-    const seen = new Set<string>();
-    const out: string[] = [];
+  // Most-recently logged first (across the week), deduped by title; falls
+  // back to the catalogue defaults when nothing is logged yet.
+  const recent = useMemo<FoodLogEntry[]>(() => {
+    const seen = new Map<string, FoodLogEntry>();
     for (let i = days.length - 1; i >= 0; i--) {
-      for (const m of MEALS) {
-        for (const e of days[i].meals[m]) {
-          if (!seen.has(e.foodId)) {
-            seen.add(e.foodId);
-            out.push(e.foodId);
-          }
-        }
+      const es = days[i].entries;
+      for (let j = es.length - 1; j >= 0; j--) {
+        const e = es[j];
+        const k = e.title.toLowerCase();
+        if (!seen.has(k)) seen.set(k, e);
       }
     }
-    return out.length ? out : CATALOG.map((f) => f.id);
+    if (seen.size > 0) return [...seen.values()].slice(0, 40);
+    return CATALOG.map((f) => ({
+      id: `cat-${f.id}`,
+      title: f.name,
+      kcal: f.kcal,
+      p: f.p,
+      c: f.c,
+      f: f.f,
+      grams: f.grams,
+      time: "",
+      catalog: f,
+    }));
   }, [days]);
 
-  // Most-often logged across the week.
-  const frequent = useMemo(() => {
-    const counts = new Map<string, number>();
-    for (const d of days) {
-      for (const m of MEALS) {
-        for (const e of d.meals[m]) {
-          counts.set(e.foodId, (counts.get(e.foodId) ?? 0) + 1);
-        }
-      }
-    }
-    return [...counts.entries()].sort((a, b) => b[1] - a[1]).map(([id]) => id);
-  }, [days]);
-
-  const pool = tab === "recent" ? recent : frequent;
   const q = query.trim().toLowerCase();
-  const rows = pool
-    .map(foodById)
-    .filter((f) => !q || f.name.toLowerCase().includes(q));
+  const rows = q
+    ? recent.filter((e) => e.title.toLowerCase().includes(q))
+    : recent;
+
+  const gramsNum = Number.parseFloat(grams.replace(",", "."));
+  const canSubmit =
+    query.trim().length > 0 && Number.isFinite(gramsNum) && gramsNum > 0;
+
+  const submit = async () => {
+    if (!canSubmit || busy) return;
+    setBusy(true);
+    try {
+      await onAdd({ title: query.trim(), grams: gramsNum });
+      setQuery("");
+      setGrams("");
+      onClose();
+    } catch {
+      // AI failure (offline / server): keep the form, error toast.
+      onError(
+        <GToast style={toastStyle(pal)}>
+          <GToastTitle style={{ color: pal.danger }}>
+            {t("food_ai_failed")}
+          </GToastTitle>
+        </GToast>,
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const inputStyle = {
+    backgroundColor: pal.nested,
+    borderWidth: 1,
+    borderColor: pal.hairline,
+  } as const;
+
+  // Keyboard open → the sheet spans exactly the space the keyboard left
+  // (screen top → keyboard top): `height = keyboardTop` and lifted off the
+  // screen bottom by the keyboard height. Crucially its bottom edge sits ON
+  // the keyboard top, so the inner recent-list ScrollView ends there too —
+  // a full-screen sheet instead hid ~1000 px of the ScrollView behind the
+  // IME and a short list then "had nothing to scroll" (round 3 follow-up:
+  // the user could not scroll the recent list with the keyboard up).
+  // Closed → the default 62 % bottom sheet.
+  const screenH = Dimensions.get("screen").height;
+  const kbOpen = keyboardTop != null && keyboardTop > 400;
+  const sheetHeight = kbOpen ? Math.round(keyboardTop) : Math.round(screenH * 0.62);
+  const sheetBottom = kbOpen ? Math.round(screenH - keyboardTop) : 0;
 
   return (
     <Sheet
       open={open}
       onClose={onClose}
       pal={pal}
+      height={sheetHeight}
+      bottom={sheetBottom}
+      hideGrabber={kbOpen}
       header={
         open ? (
-          <View className="px-4" style={{ marginTop: 10 }}>
+          // round 4 (revised twice): in top mode the grabber is hidden and
+          // the header pads itself down to just below the status bar /
+          // camera cutout — paddingTop = the safe-area top inset (the page
+          // passes `insets.top`). Fixed offsets were rejected twice: 24 pt
+          // sat "flush against the camera", 140 pt was "too low"; the inset
+          // is "a little below the camera" on any device. In 62 % mode the
+          // header is at its natural 24 pt from the sheet top (grabber + 10).
+          <View
+            className="px-4"
+            style={{ marginTop: 10, ...(kbOpen ? { paddingTop: topInset } : null) }}
+          >
             <View className="flex-row items-center justify-between">
               <View className="flex-1 pr-2">
                 <RNText
                   style={{ color: pal.strong, fontSize: 17, fontWeight: "800" }}
                 >
-                  {t("food_add_to")}
-                  {t(`food_${shownMeal}`)}
+                  {t("food_add_food")}
                 </RNText>
                 <RNText style={{ color: pal.muted, fontSize: 12.5, marginTop: 1 }}>
                   {fmt.num(Math.max(0, remaining))} {t("kcal")}{" "}
@@ -1743,451 +2087,161 @@ function AddFoodSheet({
               </GButton>
             </View>
 
-            <GInput
-              className="mt-3"
-              style={{
-                backgroundColor: pal.nested,
-                borderWidth: 1,
-                borderColor: pal.hairline,
-              }}
-            >
+            {/* round 4 (revised three times): row 1 = the name input on its
+                own, full width; row 2 = the grams input stretches (flex-1,
+                so the pair fills the whole row — the user wanted THE GRAMS
+                input stretched, not the button) + the Add button with the
+                "+" icon, fit-content width, h-10 = the GInput's height. */}
+            <GInput className="mt-3" style={inputStyle}>
               <GInputSlot>
                 <Search size={15} color={pal.muted} />
               </GInputSlot>
               <GInputField
-                placeholder={t("food_search")}
+                placeholder={t("food_name_ph")}
                 placeholderTextColor={pal.faint}
                 style={{ color: pal.strong }}
                 value={query}
                 onChangeText={setQuery}
               />
             </GInput>
-
-            <GButton
-              size="md"
-              onPress={onScan}
-              accessibilityLabel={t("food_scan")}
-              className="w-full mt-2"
-              style={{ borderColor: pal.hairline, borderWidth: 1 }}
-            >
-              <ScanBarcode size={16} color={pal.muted} />
-              <GButtonText style={{ color: pal.muted, fontWeight: "600" }}>
-                {t("food_scan")}
-              </GButtonText>
-            </GButton>
-
-            <GTabs
-              value={tab}
-              onValueChange={(v: string) => setTab(v)}
-              orientation="horizontal"
-              className="mt-3"
-            >
-              <GTabsList
-                className="rounded-xl"
-                style={{ backgroundColor: pal.nested }}
+            <View className="flex-row items-center mt-2" style={{ gap: 8 }}>
+              {/* the grams input stretches — together with the fit-content
+                  Add button it fills the whole row (user: "надо наоборот
+                  растянуть 'граммы'"). */}
+              <GInput className="flex-1" style={inputStyle}>
+                <GInputField
+                  placeholder={t("food_grams_ph")}
+                  placeholderTextColor={pal.faint}
+                  keyboardType="numeric"
+                  style={{ color: pal.strong, textAlign: "center" }}
+                  value={grams}
+                  onChangeText={setGrams}
+                />
+              </GInput>
+              <GButton
+                size="lg"
+                onPress={submit}
+                disabled={!canSubmit || busy}
+                accessibilityLabel={t("food_add_food")}
+                // h-10 = the GInput's height (the lg variant is h-11): the
+                // button and the grams input are the same height; w-fit —
+                // the GRAMS input is the stretchy one, the button is
+                // fit-content.
+                className="h-10 w-fit rounded-xl"
+                style={{ backgroundColor: pal.brand }}
               >
-                <GTabsIndicator style={{ backgroundColor: pal.card }} />
-                <GTabsTrigger value="recent" className="flex-1 rounded-lg">
-                  <GTabsTriggerText
-                    style={{ color: tab === "recent" ? pal.strong : pal.muted }}
-                  >
-                    {t("food_recent")}
-                  </GTabsTriggerText>
-                </GTabsTrigger>
-                <GTabsTrigger value="frequent" className="flex-1 rounded-lg">
-                  <GTabsTriggerText
-                    style={{
-                      color: tab === "frequent" ? pal.strong : pal.muted,
-                    }}
-                  >
-                    {t("food_frequent")}
-                  </GTabsTriggerText>
-                </GTabsTrigger>
-              </GTabsList>
-            </GTabs>
+                <Plus
+                  size={15}
+                  color={pal.dark ? "#141710" : "#FFFFFF"}
+                  strokeWidth={2.6}
+                />
+                <GButtonText
+                  style={{
+                    color: pal.dark ? "#141710" : "#FFFFFF",
+                    fontWeight: "800",
+                  }}
+                >
+                  {busy ? t("food_ai_estimating") : t("add")}
+                </GButtonText>
+              </GButton>
+            </View>
           </View>
         ) : null
       }
     >
       {open ? (
-        <ScrollView
-          className="px-4"
-          style={{
-            maxHeight: "52%",
-            paddingTop: 12,
-            paddingBottom: 24,
-            gap: 4,
-          }}
-          showsVerticalScrollIndicator={false}
+        // round 4 (revised): a tag cloud, not a list — each tag is the name
+        // + the kcal-per-100 g number (no captions, no icons, no extra
+        // labels); tags wrap, so the block never needs to scroll. A tag tap
+        // PREFILLS the name field (round 3 behaviour, unchanged).
+        // flex: 1 — the cloud block is the STRETCHY part of the sheet: in
+        // top mode it fills everything down to the keyboard top, while the
+        // header keeps a fixed distance from the sheet top (user: "тянуться
+        // должен блок с облаком тегов").
+        <View
+          className="px-4 flex-1"
+          style={{ paddingTop: 14, paddingBottom: 24 }}
         >
-          {rows.map((food) => {
-            const Icon = food.icon;
-            return (
-              <View
-                key={food.id}
-                className="flex-row items-center rounded-xl"
-                style={{ paddingVertical: 8, paddingHorizontal: 4 }}
-              >
+          <RNText
+            style={{
+              color: pal.muted,
+              fontSize: 11,
+              fontWeight: "700",
+              textTransform: "uppercase",
+              letterSpacing: 0.6,
+              paddingVertical: 4,
+            }}
+          >
+            {t("food_recent")}
+          </RNText>
+          <View
+            style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, marginTop: 6 }}
+          >
+            {rows.map((e) => {
+              // kcal per 100 g for the tag number: from the entry's stored
+              // values when it has grams, else the catalogue portion;
+              // entries with neither show the stored total kcal.
+              const per100 = e.grams
+                ? Math.round((e.kcal / e.grams) * 100)
+                : e.catalog
+                  ? Math.round((e.catalog.kcal / e.catalog.grams) * 100)
+                  : null;
+              // The number is the kcal-per-100 g value ONLY: legacy rows
+              // with neither grams nor a catalogue match would otherwise
+              // show their raw total kcal as if it were per 100 g (the
+              // user called those "непонятные цифры") — such tags show
+              // the name alone.
+              return (
                 <GButton
-                  size="icon"
-                  className="flex-1"
-                  onPress={() => onQuickAdd(food.id)}
-                  accessibilityLabel={`${food.name}, ${food.qty} · ${food.kcal} ${t("kcal")}`}
-                >
-                  <FoodTile color={food.color} pal={pal}>
-                    <Icon size={18} color={food.color} strokeWidth={2.1} />
-                  </FoodTile>
-                  <View className="flex-1" style={{ marginLeft: 10 }}>
-                    <RNText
-                      style={{
-                        color: pal.strong,
-                        fontSize: 14,
-                        fontWeight: "600",
-                      }}
-                    >
-                      {food.name}
-                    </RNText>
-                    <RNText style={{ color: pal.muted, fontSize: 12, marginTop: 1 }}>
-                      {food.qty} {unitWord(food.qty, food.unit)} ·{" "}
-                      {food.kcal} {t("kcal")}
-                    </RNText>
-                  </View>
-                </GButton>
-                <GButton
+                  key={e.id}
                   size="pill"
-                  onPress={() => onQuickAdd(food.id)}
-                  accessibilityLabel={`${t("food_quick_add")} ${food.name} ${t("food_add_food_to")} ${t(`food_${shownMeal}`)}`}
-                  className="h-8"
+                  onPress={() => setQuery(e.title)}
+                  accessibilityLabel={
+                    per100 != null ? `${e.title}, ${per100} ${t("food_per100g")}` : e.title
+                  }
                   style={{ backgroundColor: pal.brandTint }}
                 >
-                  <Plus size={13} color={pal.brand} strokeWidth={2.6} />
-                  <GButtonText style={{ color: pal.brand, fontWeight: "700" }}>
-                    {food.kcal}
+                  <GButtonText
+                    numberOfLines={1}
+                    style={{
+                      color: pal.strong,
+                      fontSize: 13,
+                      fontWeight: "600",
+                    }}
+                  >
+                    {e.title}
                   </GButtonText>
+                  {per100 != null && (
+                    <GButtonText
+                      style={{ color: pal.brand, fontSize: 13, fontWeight: "800" }}
+                    >
+                      {per100}
+                    </GButtonText>
+                  )}
                 </GButton>
-              </View>
-            );
-          })}
-          {rows.length === 0 && (
-            <RNText
-              style={{
-                color: pal.muted,
-                fontSize: 13,
-                textAlign: "center",
-                padding: 16,
-              }}
-            >
-              {t("food_nothing")}
-            </RNText>
-          )}
-        </ScrollView>
+              );
+            })}
+            {rows.length === 0 && (
+              <RNText
+                style={{
+                  color: pal.muted,
+                  fontSize: 13,
+                  textAlign: "center",
+                  padding: 16,
+                }}
+              >
+                {t("food_nothing")}
+              </RNText>
+            )}
+          </View>
+        </View>
       ) : null}
     </Sheet>
   );
 }
 
-// ─── Edit-entry sheet ───────────────────────────────────────────────────────
-
-function EditEntrySheet({
-  open,
-  target,
-  pal,
-  onClose,
-  onSave,
-}: {
-  open: boolean;
-  target: { entry: DayEntry; meal: MealId } | null;
-  pal: Palette;
-  onClose: () => void;
-  onSave: (
-    sourceMeal: MealId,
-    foodId: string,
-    qty: number,
-    meal: MealId,
-  ) => void;
-}) {
-  const { t } = useLocale();
-  const fmt = useFmt();
-  const unitWord = useUnitWord();
-  const [unitMode, setUnitMode] = useState<"unit" | "g">("unit");
-  const [qty, setQty] = useState(1);
-  const [grams, setGrams] = useState(100);
-  const [meal, setMeal] = useState<MealId>("breakfast");
-
-  // The sheet stays mounted through its close animation: `lastTarget` keeps
-  // the last non-null target so content does not flicker while it slides
-  // out. Identity change (a fresh object per open) is the session boundary —
-  // the form is seeded from it during render.
-  const [lastTarget, setLastTarget] = useState(target);
-  if (target && target !== lastTarget) {
-    setLastTarget(target);
-    const food0 = foodById(target.entry.foodId);
-    setUnitMode("unit");
-    setQty(target.entry.qty);
-    setGrams(Math.round(food0.grams * (target.entry.qty / food0.qty)));
-    setMeal(target.meal);
-  }
-
-  const food = lastTarget ? foodById(lastTarget.entry.foodId) : null;
-  const perUnitGrams = food ? food.grams / food.qty : 1;
-  const gramsTotal = food
-    ? unitMode === "unit"
-      ? Math.round(qty * perUnitGrams)
-      : grams
-    : 0;
-  const per100 = food ? Math.round((food.kcal / food.grams) * 100) : 0;
-  const v = food
-    ? {
-        kcal: Math.round((gramsTotal / food.grams) * food.kcal),
-        p: +(((gramsTotal / food.grams) * food.p) || 0).toFixed(1),
-        c: +(((gramsTotal / food.grams) * food.c) || 0).toFixed(1),
-        f: +(((gramsTotal / food.grams) * food.f) || 0).toFixed(1),
-        grams: gramsTotal,
-      }
-    : null;
-
-  const step = (dir: 1 | -1) => {
-    if (unitMode === "unit") setQty((n) => Math.max(1, n + dir));
-    else setGrams((n) => Math.max(10, n + dir * 10));
-  };
-
-  const word = food ? unitWord(qty, food.unit) : "";
-
-  return (
-    <Sheet
-      open={open}
-      onClose={onClose}
-      pal={pal}
-      header={
-        open && food ? (
-          <View className="px-4" style={{ marginTop: 10 }}>
-            <View className="flex-row items-center justify-between">
-              <RNText style={{ color: pal.strong, fontSize: 17, fontWeight: "800" }}>
-                {t("food_edit_entry")}
-              </RNText>
-              <GButton
-                size="icon"
-                onPress={onClose}
-                accessibilityLabel={t("food_close")}
-                className="h-9 w-9 rounded-full"
-                style={{ backgroundColor: pal.nested }}
-              >
-                <X size={16} color={pal.muted} />
-              </GButton>
-            </View>
-
-            <View className="flex-row items-center" style={{ marginTop: 12 }}>
-              <FoodTile color={food.color} pal={pal}>
-                <food.icon size={18} color={food.color} strokeWidth={2.1} />
-              </FoodTile>
-              <View className="flex-1" style={{ marginLeft: 10 }}>
-                <RNText
-                  style={{
-                    color: pal.strong,
-                    fontSize: 15,
-                    fontWeight: "700",
-                  }}
-                >
-                  {food.name}
-                </RNText>
-                <RNText style={{ color: pal.muted, fontSize: 12, marginTop: 1 }}>
-                  {per100} {t("food_per100g")}
-                </RNText>
-              </View>
-              {v && (
-                <RNText
-                  style={{ color: pal.strong, fontSize: 16, fontWeight: "800" }}
-                >
-                  {v.kcal}
-                  <RNText
-                    style={{ color: pal.muted, fontSize: 11, fontWeight: "500" }}
-                  >{" "}
-                    {t("kcal")}
-                  </RNText>
-                </RNText>
-              )}
-            </View>
-          </View>
-        ) : null
-      }
-    >
-      {open && food && v ? (
-        <ScrollView
-          className="px-4"
-          style={{ maxHeight: "62%", paddingBottom: 24 }}
-          showsVerticalScrollIndicator={false}
-        >
-          <View className="flex-row" style={{ gap: 12, marginTop: 14 }}>
-            <MacroStat label={t("protein")} value={v.p} color={pal.protein} pal={pal} t={t} fmt={fmt} />
-            <MacroStat label={t("carbs")} value={v.c} color={pal.carbs} pal={pal} t={t} fmt={fmt} />
-            <MacroStat label={t("fat")} value={v.f} color={pal.fat} pal={pal} t={t} fmt={fmt} />
-          </View>
-
-          <Eyebrow text={t("food_serving")} pal={pal} />
-          <View className="flex-row items-center" style={{ marginTop: 8, gap: 10 }}>
-            <GRadioGroup
-              value={unitMode}
-              onChange={(val) => {
-                if (val === "unit") {
-                  setQty(Math.max(1, Math.round(gramsTotal / perUnitGrams)));
-                  setUnitMode("unit");
-                } else {
-                  setGrams(gramsTotal);
-                  setUnitMode("g");
-                }
-              }}
-            >
-              <GRadio value="unit" className="flex-row">
-                <GRadioIndicator
-                  style={{
-                    borderColor:
-                      unitMode === "unit" ? pal.brand : pal.track,
-                    borderWidth: 1.5,
-                  }}
-                >
-                  <View
-                    style={{
-                      width: 8,
-                      height: 8,
-                      borderRadius: 4,
-                      backgroundColor: pal.brand,
-                    }}
-                  />
-                </GRadioIndicator>
-                <GRadioLabel
-                  style={{ color: pal.strong, fontSize: 13 }}
-                >
-                  {food.unit === "g" ? t("grams") : word}
-                </GRadioLabel>
-              </GRadio>
-              <GRadio value="g" className="flex-row">
-                <GRadioIndicator
-                  style={{
-                    borderColor: unitMode === "g" ? pal.brand : pal.track,
-                    borderWidth: 1.5,
-                  }}
-                >
-                  <View
-                    style={{
-                      width: 8,
-                      height: 8,
-                      borderRadius: 4,
-                      backgroundColor: pal.brand,
-                    }}
-                  />
-                </GRadioIndicator>
-                <GRadioLabel style={{ color: pal.strong, fontSize: 13 }}>
-                  {t("grams")}
-                </GRadioLabel>
-              </GRadio>
-            </GRadioGroup>
-
-            <View
-              className="flex-row flex-1 items-center justify-center rounded-xl"
-              style={{ height: 40, backgroundColor: pal.nested }}
-            >
-              <GButton
-                size="icon"
-                onPress={() => step(-1)}
-                accessibilityLabel={t("food_less")}
-                className="h-8 w-8 rounded-lg"
-                style={{ backgroundColor: pal.card }}
-              >
-                <Minus size={15} color={pal.strong} />
-              </GButton>
-              <RNText
-                style={{
-                  color: pal.strong,
-                  fontSize: 15,
-                  fontWeight: "800",
-                  marginHorizontal: 10,
-                }}
-              >
-                {unitMode === "unit" ? qty : grams}
-              </RNText>
-              <GButton
-                size="icon"
-                onPress={() => step(1)}
-                accessibilityLabel={t("food_more")}
-                className="h-8 w-8 rounded-lg"
-                style={{ backgroundColor: pal.card }}
-              >
-                <Plus size={15} color={pal.strong} />
-              </GButton>
-            </View>
-          </View>
-          <RNText
-            style={{
-              color: pal.muted,
-              fontSize: 12,
-              marginTop: 6,
-              textAlign: "center",
-            }}
-          >
-            {unitMode === "unit"
-              ? `${qty} ${word} · ${gramsTotal} ${t("grams")}`
-              : `${grams} ${t("grams")}`}
-          </RNText>
-
-          <Eyebrow text={t("food_meal_pick")} pal={pal} />
-          <GRadioGroup
-            value={meal}
-            onChange={(val) => setMeal(val as MealId)}
-            className="flex-row flex-wrap mt-2"
-            style={{ gap: 8 }}
-          >
-            {MEALS.map((m) => (
-              <GRadio key={m} value={m} className="flex-row">
-                <GRadioIndicator
-                  style={{
-                    borderColor: meal === m ? pal.brand : pal.track,
-                    borderWidth: 1.5,
-                  }}
-                >
-                  <View
-                    style={{
-                      width: 8,
-                      height: 8,
-                      borderRadius: 4,
-                      backgroundColor: pal.brand,
-                    }}
-                  />
-                </GRadioIndicator>
-                <GRadioLabel style={{ color: pal.strong, fontSize: 13 }}>
-                  {t(`food_${m}`)}
-                </GRadioLabel>
-              </GRadio>
-            ))}
-          </GRadioGroup>
-
-          <GButton
-            size="lg"
-            onPress={() =>
-              onSave(
-                lastTarget?.meal ?? meal,
-                food.id,
-                unitMode === "unit"
-                  ? qty
-                  : Math.max(1, Math.round(grams / perUnitGrams)),
-                meal,
-              )
-            }
-            className="w-full mt-5"
-            style={{ backgroundColor: pal.brand }}
-          >
-            <GButtonText
-              style={{
-                color: pal.dark ? "#141710" : "#FFFFFF",
-                fontWeight: "800",
-              }}
-            >
-              {t("food_save")}, {v.kcal} {t("kcal")}
-            </GButtonText>
-          </GButton>
-        </ScrollView>
-      ) : null}
-    </Sheet>
-  );
+function toastStyle(pal: Palette) {
+  return { backgroundColor: pal.card, borderColor: pal.hairline, borderWidth: 1 };
 }
 
 function Eyebrow({ text, pal }: { text: string; pal: Palette }) {
@@ -2207,33 +2261,3 @@ function Eyebrow({ text, pal }: { text: string; pal: Palette }) {
   );
 }
 
-function MacroStat({
-  label,
-  value,
-  color,
-  pal,
-  t,
-  fmt,
-}: {
-  label: string;
-  value: number;
-  color: string;
-  pal: Palette;
-  t: (k: string) => string;
-  fmt: ReturnType<typeof useFmt>;
-}) {
-  return (
-    <View
-      className="flex-1 rounded-xl px-3 py-2"
-      style={{ backgroundColor: pal.nested }}
-    >
-      <RNText style={{ color: pal.muted, fontSize: 11, fontWeight: "600" }}>
-        {label}
-      </RNText>
-      <RNText style={{ color, fontSize: 14, fontWeight: "800", marginTop: 2 }}>
-        {fmt.num1(value)}{" "}
-        <RNText style={{ fontSize: 11, fontWeight: "600" }}>{t("grams")}</RNText>
-      </RNText>
-    </View>
-  );
-}

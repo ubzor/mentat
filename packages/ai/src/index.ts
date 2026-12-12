@@ -51,12 +51,14 @@ export const ParsedAction = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("food"),
     title: z.string().min(1),
-    /** kilocalories */
+    /** kilocalories (estimated by the model when not stated) */
     kcal: z.number().int(),
-    /** grams, only if mentioned */
-    protein: z.number().optional(),
-    fat: z.number().optional(),
-    carbs: z.number().optional(),
+    /** macro grams (estimated by the model) */
+    protein: z.number(),
+    fat: z.number(),
+    carbs: z.number(),
+    /** total grams, only if a gram amount is stated in the phrase */
+    grams: z.number().optional(),
   }),
 ]);
 
@@ -70,7 +72,7 @@ const RULES_RU = `Разбери фразу пользователя на отд
 Возможные типы действий:
 - task: задача или напоминание. Поля: title (название), note (заметка, если есть), date (дата YYYY-MM-DD, только если указана).
 - money: трата, покупка или доход. Поля: title (что), amountCents (сумма в копейках: число, указанное пользователем, умножить на 100, например "250" -> 25000), entryType ("expense" — расход, "purchase" — покупка, "income" — доход), date (YYYY-MM-DD, если указана).
-- food: приём пищи. Поля: title (что съел), kcal (калории в ккал), protein/fat/carbs (граммы, только если указаны).
+- food: приём пищи. Поля: title (что съел), kcal (калории в ккал — если не указаны, реалистично оцени), protein/fat/carbs (граммы — всегда оцени для съеденной порции), grams (общие граммы — только если количество в граммах прямо указано в фразе).
 Если в фразе нет ни одного понятного действия — верни пустой массив actions.
 Возвращай только то, что прямо сказано в фразе, не выдумывай детали.`;
 
@@ -78,7 +80,7 @@ const RULES_EN = `Parse the user phrase into separate actions of the Mentat app.
 Possible action types:
 - task: a task or reminder. Fields: title, note (if any), date (YYYY-MM-DD, only if mentioned).
 - money: an expense, purchase or income. Fields: title, amountCents (smallest currency unit: the number the user said multiplied by 100, e.g. "250" -> 25000), entryType ("expense" | "purchase" | "income"), date (YYYY-MM-DD, if mentioned).
-- food: a meal. Fields: title (what was eaten), kcal (kilocalories), protein/fat/carbs (grams, only if mentioned).
+- food: a meal. Fields: title (what was eaten), kcal (kilocalories — estimate realistically if not stated), protein/fat/carbs (grams — always estimate for the eaten portion), grams (total grams — only if a gram amount is explicitly stated in the phrase).
 If there is no recognizable action in the phrase, return an empty actions array.
 Return only what is explicitly stated in the phrase; do not invent details.`;
 
@@ -105,6 +107,55 @@ export async function parsePhrase(
     prompt,
   });
   return result.actions;
+}
+
+/**
+ * Nutritional estimate for a manual add: the user enters only the food
+ * name and the amount in grams; the model returns kcal + macros.
+ */
+export const FoodEstimate = z.object({
+  /** kilocalories, whole */
+  kcal: z.number().int(),
+  /** grams */
+  protein: z.number(),
+  fat: z.number(),
+  carbs: z.number(),
+});
+
+export type FoodEstimate = z.infer<typeof FoodEstimate>;
+
+const ESTIMATE_RU = `Оцени пищевую ценность продукта.
+Даны: название еды и количество в граммах.
+Верни для ЭТОГО количества: kcal — килокалории (целое число), protein/fat/carbs — белки/жиры/углеводы в граммах (округлить до 0.1).
+Числа — реалистичные, как в таблицах химического состава пищевых продуктов.
+Если название неочевидно (блюдо из нескольких ингредиентов) — оцени разумно по составу.`;
+
+const ESTIMATE_EN = `Estimate the nutritional value of a food item.
+Given: the food name and the amount in grams.
+Return for THIS amount: kcal — kilocalories (whole number), protein/fat/carbs — grams (round to 0.1).
+Numbers should be realistic, as in standard food composition tables.
+If the name is a dish with several ingredients, estimate reasonably from its composition.`;
+
+export async function estimateFoodValues(
+  title: string,
+  grams: number,
+  locale: Locale = "ru",
+): Promise<FoodEstimate> {
+  const cfg = getAIConfig();
+  const provider = createOpenAI({ baseURL: cfg.baseURL, apiKey: cfg.apiKey });
+
+  const prompt = `${
+    locale === "ru" ? ESTIMATE_RU : ESTIMATE_EN
+  }
+
+Фраза (item): "${title.replace(/"/g, "'")}", количество (amount): ${Math.round(grams)} г (g)`;
+
+  const { output } = await generateText({
+    model: provider(cfg.model),
+    output: Output.object({ schema: FoodEstimate }),
+    prompt,
+  });
+  return output;
 }
 
 const MIME_EXT: Record<string, string> = {

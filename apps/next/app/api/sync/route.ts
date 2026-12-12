@@ -37,6 +37,7 @@ const foodRow = z.object({
   protein: z.number().nullable(),
   fat: z.number().nullable(),
   carbs: z.number().nullable(),
+  grams: z.number().nullable(),
   eatenAt: z.string(),
   createdAt: z.string(),
   updatedAt: z.string(),

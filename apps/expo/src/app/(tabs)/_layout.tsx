@@ -1,8 +1,30 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { Tabs } from "expo-router";
 import { useEffect } from "react";
+import { type ColorValue } from "react-native";
+import {
+  Home,
+  ListChecks,
+  Settings,
+  Utensils,
+  Wallet,
+  type LucideIcon,
+} from "lucide-react-native";
 import { onDataChanged, syncNow } from "@/data/sync";
 import { useLocale } from "@/i18n";
+
+/**
+ * Stage 0006: expo-router 58's bottom tab bar renders a `MissingIcon`
+ * placeholder for screens without `tabBarIcon` — a "⏷" text glyph that the
+ * device font draws as a crossed rectangle — so every tab needs an
+ * explicit icon (lucide, already used across the app).
+ */
+function tabIcon(Icon: LucideIcon) {
+  function TabIcon({ color, size }: { color: ColorValue; size: number }) {
+    return <Icon size={size} color={typeof color === "string" ? color : "#808080"} />;
+  }
+  return TabIcon;
+}
 
 export default function TabsLayout() {
   const { t } = useLocale();
@@ -19,11 +41,26 @@ export default function TabsLayout() {
 
   return (
     <Tabs screenOptions={{ headerShown: false }}>
-      <Tabs.Screen name="index" options={{ title: t("home") }} />
-      <Tabs.Screen name="tasks" options={{ title: t("tasks") }} />
-      <Tabs.Screen name="money" options={{ title: t("money") }} />
-      <Tabs.Screen name="food" options={{ title: t("food") }} />
-      <Tabs.Screen name="settings" options={{ title: t("settings") }} />
+      <Tabs.Screen
+        name="index"
+        options={{ title: t("home"), tabBarIcon: tabIcon(Home) }}
+      />
+      <Tabs.Screen
+        name="tasks"
+        options={{ title: t("tasks"), tabBarIcon: tabIcon(ListChecks) }}
+      />
+      <Tabs.Screen
+        name="money"
+        options={{ title: t("money"), tabBarIcon: tabIcon(Wallet) }}
+      />
+      <Tabs.Screen
+        name="food"
+        options={{ title: t("food"), tabBarIcon: tabIcon(Utensils) }}
+      />
+      <Tabs.Screen
+        name="settings"
+        options={{ title: t("settings"), tabBarIcon: tabIcon(Settings) }}
+      />
     </Tabs>
   );
 }

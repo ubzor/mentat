@@ -15,6 +15,13 @@
       "when": 1796998325989,
       "tag": "0001_awesome_supreme_intelligence",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1797064145163,
+      "tag": "0002_careful_bromley",
+      "breakpoints": true
     }
   ]
 }

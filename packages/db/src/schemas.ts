@@ -73,6 +73,7 @@ export const foodCreateSchema = createInsertSchema(schema.foodEntries)
     protein: true,
     fat: true,
     carbs: true,
+    grams: true,
     eatenAt: true,
   })
   .partial({ eatenAt: true });
@@ -86,6 +87,7 @@ export const foodUpdateSchema = createUpdateSchema(schema.foodEntries)
     protein: true,
     fat: true,
     carbs: true,
+    grams: true,
     eatenAt: true,
   })
   .partial({
@@ -94,5 +96,6 @@ export const foodUpdateSchema = createUpdateSchema(schema.foodEntries)
     protein: true,
     fat: true,
     carbs: true,
+    grams: true,
     eatenAt: true,
   });

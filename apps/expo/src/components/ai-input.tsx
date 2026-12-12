@@ -126,6 +126,7 @@ export function AiInput() {
             protein: action.protein,
             fat: action.fat,
             carbs: action.carbs,
+            grams: action.grams,
           });
         }
       } catch {

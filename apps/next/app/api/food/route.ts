@@ -41,6 +41,7 @@ app.post("/", async (c) => {
       protein: parsed.data.protein ?? null,
       fat: parsed.data.fat ?? null,
       carbs: parsed.data.carbs ?? null,
+      grams: parsed.data.grams ?? null,
       eatenAt: parsed.data.eatenAt ?? new Date().toISOString(),
     })
     .run();

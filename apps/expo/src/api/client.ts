@@ -116,6 +116,17 @@ export const api = {
       token,
     }),
 
+  /** Manual food add: name + grams → the server AI estimates the values. */
+  aiFoodEstimate: (title: string, grams: number, token: string) =>
+    request<{ kcal: number; protein: number; fat: number; carbs: number }>(
+      "/api/ai/food-estimate",
+      {
+        method: "POST",
+        body: { title, grams },
+        token,
+      },
+    ),
+
   aiTranscribe: (audioBase64: string, mimeType: string, token: string) =>
     request<{ text: string }>("/api/ai/transcribe", {
       method: "POST",

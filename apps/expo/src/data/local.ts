@@ -187,6 +187,7 @@ export function createFood(
     protein?: number | null;
     fat?: number | null;
     carbs?: number | null;
+    grams?: number | null;
     eatenAt?: string;
   },
 ): FoodEntry {
@@ -200,6 +201,7 @@ export function createFood(
     protein: data.protein ?? null,
     fat: data.fat ?? null,
     carbs: data.carbs ?? null,
+    grams: data.grams ?? null,
     eatenAt: data.eatenAt ?? now,
     createdAt: now,
     updatedAt: now,
@@ -219,6 +221,7 @@ export function updateFood(
     protein?: number | null;
     fat?: number | null;
     carbs?: number | null;
+    grams?: number | null;
     eatenAt?: string;
   },
 ): FoodEntry | null {

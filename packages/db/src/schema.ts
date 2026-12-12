@@ -96,6 +96,8 @@ export const foodEntries = sqliteTable(
     protein: real("protein"),
     fat: real("fat"),
     carbs: real("carbs"),
+    /** the logged portion in grams (nullable — not always known) */
+    grams: real("grams"),
     /** ISO datetime */
     eatenAt: text("eaten_at").notNull(),
     createdAt: text("created_at")
