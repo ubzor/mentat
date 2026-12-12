@@ -3,6 +3,7 @@ import { Tabs } from "expo-router";
 import { useEffect } from "react";
 import { type ColorValue } from "react-native";
 import {
+  HeartPulse,
   Home,
   ListChecks,
   Settings,
@@ -52,6 +53,10 @@ export default function TabsLayout() {
       <Tabs.Screen
         name="money"
         options={{ title: t("money"), tabBarIcon: tabIcon(Wallet) }}
+      />
+      <Tabs.Screen
+        name="health"
+        options={{ title: t("health"), tabBarIcon: tabIcon(HeartPulse) }}
       />
       <Tabs.Screen
         name="food"
