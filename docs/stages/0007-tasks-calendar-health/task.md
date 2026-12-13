@@ -1,6 +1,6 @@
 # Stage 0007: Tasks → gluestack "Calendar agenda" + new Health tab → gluestack "Fitness today" (mobile)
 
-**Status:** done (no device pass — device disconnected; visual sign-off pending)
+**Status:** done (device pass completed 2026-12-13 — ru/en × dark/light matrix on device, see `log.md`)
 **Started:** 2026-12-12
 
 ## 1. Goal
@@ -97,8 +97,9 @@ stage). No physical device work (device disconnected).
       the bar (white in dark / near-black in light); today's bar stays
       orange.
 - [x] Both screens use the reference palettes (appendices) and look as
-      close as possible to the originals in both themes (on-device visual
-      sign-off pending — device disconnected, see `log.md`).
+      close as possible to the originals in both themes — verified on
+      device 2026-12-13 (ru/en × dark/light matrix, pixel probes vs
+      appendices A/B, all interactions; see `log.md`).
 - [x] `pnpm --filter mentat-mobile typecheck` and `npx expo lint` pass.
 - [x] Web service untouched; no device work.
 

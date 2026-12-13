@@ -620,7 +620,7 @@ export const translations: Record<Locale, Dict> = {
     // fitness-today pattern (stage 0007)
     fit_today: "Today",
     fit_yesterday: "Yesterday",
-    fit_streak: "{n}-day streak",
+    fit_streak: "{n} day streak",
     fit_move: "Move",
     fit_exercise: "Exercise",
     fit_stand: "Stand",

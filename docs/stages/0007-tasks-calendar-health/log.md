@@ -170,3 +170,134 @@
     reference data (appendices A/B) rather than a device screenshot pass.
     First on-device check is expected in the next stage (or as soon as the
     device is back).
+
+## 2026-12-13 — device pass (addendum to stage 0007)
+
+Device is back (user's Galaxy A56, `SM-A566B`, Android 17, adb id
+`R5GL33BX2PZ`, 1080×2340 @ 450 dpi → RN width ≈ 384 pt vs reference 390).
+Per user instruction this is an **addition to stage 0007**, not a new
+stage: full matrix **ru/en × dark/light** on both new tabs + interactions
++ regression, mirroring the stage-0005 device-pass conventions
+(`docs/stages/0005-money-transaction-pattern/log.md`).
+
+- **Build/install:** `./gradlew assembleRelease
+  -PreactNativeArchitectures=arm64-v8a` (JS-only changes → incremental,
+  2m19s), `adb install -r app-release.apk` (43 MB), launch. Session does
+  not survive reinstall → signed in with the demo account
+  (`demo@mentat.local` / `demo1234`), same as stage 5.
+- **Original user settings (before touching anything):** `Язык = Русский`,
+  `Тема = Тёмная` (explicitly selected in the segmented control —
+  recorded from the Settings screen, not assumed). Restored at the end.
+- **Tasks tab (ru + dark, first pass):** renders correctly —
+  «Ноябрь 2026», «Сегодня» pill, MC avatar; week strip пн 16 – вс 22 with
+  the sliding blue indicator on Tuesday; «Сегодня / вторник, 17 ноября» +
+  badge «4 события · 3 ч 30 м»; now-pill «10:20» between the 9:00 and
+  11:00 events; «СКОРО · ЧЕРЕЗ 40 МИН» eyebrow on "1:1 with Daniel";
+  avatars SM/JC/DO. Interactions verified one by one:
+  - expand "Design review" → description + participant chips
+    (Sofia Martinez / James Carter / Daniel Okafor) + «Маршрут» +
+    «Напомнить за 10 минут» switch (ON → tapped → OFF, `checked` flag
+    dropped in the a11y tree);
+  - «Маршрут» → native alert «Ментат / Скоро будет» / OK ✓;
+  - tap Wednesday → indicator slides, badge «2 события · 2 ч 45 м»,
+    "Focus time: Q1 roadmap" + "Dentist", now-pill gone ✓;
+  - tap Sunday → empty state «Ничего не запланировано» + caption +
+    «Добавить событие» → alert ✓;
+  - «Сегодня» pill → back to Tuesday ✓;
+  - FAB → quick-add menu (Напоминание / Фокус-время / Событие); all three
+    items → «Ментат / Скоро будет» + menu closes ✓ (two taps "failed"
+    because the tap landed during the previous alert's dismiss animation
+    — re-tap worked; see gotchas).
+- **Pixel probes, Tasks dark** (vs appendix A): pageBg `#000000`,
+  indicator `#2563EB`, violet card `#1C1532`, accent bar `#8B5CF6`,
+  badge `#1C1C1F`, hairline `#232327`, now-pill `#FF453A`, Tuesday event
+  dots `#8B5CF6`/`#0EA5E9`/`#10B981` — all exact. Bonus: with Wednesday
+  selected, the Tuesday cell shows the today-tint = `rgba(37,99,235,0.26)`
+  over black → measured `#0A1A3D` (37·0.26≈10, 99·0.26≈26, 235·0.26≈61)
+  and the «вт» letter `#7FA8FF` — exact.
+- **Health tab (ru + dark):** header «ВОСКРЕСЕНЬЕ, 29 НОЯБРЯ» +
+  «Сегодня» + «12 дней подряд» + MC; rings 486/600 ккал · 32/30 мин ·
+  9/12 ч + «Одно кольцо закрыто, по плану — все три.»; stat cards Шаги
+  8 412 / Пульс 72 уд/мин / Сон 7 ч 24 м (11:42 → 7:06); «Эта неделя ·
+  23–29 нояб. · цель 2 из 7» + avg «8 637 шагов в день»; segmented
+  Шаги/Калории/Минуты switches with correct data:
+  kcal [412, 548, 465, 642, 371, 705, 486] goal line «600» avg 518 hit
+  2/7; minutes [22, 41, 28, 52, 16, 64, 32] goal «30» avg 36 hit 4/7
+  (appendix B values). Bar selection: tap Thursday (52 мин) → value
+  bubble «52 мин» moves above the bar, bar repaints `#FAFAFA`
+  (dark selected), today's bar stays `#FF5A45` ✓. Day letters П В С Ч П
+  С В, today orange ✓. Workouts: Morning run (Сегодня, 7:05 AM, 31 мин,
+  342 ккал) / Evening ride (Вчера, 6:20 PM, 46 мин, 418 ккал) / Upper
+  body (Пятница, 7:30 AM, 42 мин, 268 ккал) ✓. Stubs verified: workout
+  row, «Все», stat tile, avatar → all «Ментат / Скоро будет» ✓.
+- **Pixel probes, Health dark** (vs appendix B): ring track `#FF2D55`
+  exact; Move gradient midpoints `#FF7342`/`#FF444F` (between
+  `#FF2D55→#FF8A3C`), Exercise top `#C6F737` (between `#8FE000→#D9FF4A`),
+  Stand top `#4BDDDB` (between `#12B8F0→#5EEAD4`); bars `#2A2A2F` normal /
+  `#56565E` goal-hit / `#FF5A45` today / `#FAFAFA` selected — exact;
+  bubble `#FAFAFA` bg + `#111113` text ✓.
+- **ru + light** (theme switched in Settings → «Светлая»):
+  - Tasks: pageBg `#FFFFFF`, violet card `#F3EEFF`, badge `#F1F1F3`,
+    indicator `#2563EB`, hairline `#E8E8EB` (rgb 232,232,235), now-pill
+    `#FF3B30` (rgb 255,59,48) — all exact per appendix A light values.
+  - Health: page `#F4F4F6`; **rings card stays dark in light theme**
+    (corner probe `#212125` inside the `#232327→#0C0C0E` gradient layer)
+    — matches the original preview (`fit-light.png` reference capture
+    shows the same dark panel); streak-pill tint ≈ `#F5E1DE` =
+    `rgba(255,69,48,0.11)` over `#F4F4F6`; stat cards `#FFFFFF`; segment
+    track `#F0F0F3`, active segment `#191919` exact; bars `#E4E4E9`
+    normal / `#BDBDC6` goal-hit / `#FF4530` today / `#0A0A0A` selected
+    (light selected colour) — all exact per appendix B light values.
+  - Observed (not a bug): tab screens stay mounted, so internal pattern
+    state (active metric + selected bar) survives tab switching —
+    expected React Navigation behaviour.
+- **en + light** (Settings → «Язык» → English): Tasks fully translated —
+  "November 2026", "Today" pill, Mon–Sun, "4 events · 3h 30m", "UP NEXT ·
+  IN 40M", empty state "Nothing scheduled" + "Add event", FAB menu
+  "Reminder / Focus time / Event", alert title "Mentat" + "Coming soon".
+  Health: "SUNDAY, NOVEMBER 29", "Today", MOVE/EXERCISE/STAND legend,
+  "486 / 600 kcal" "32 / 30 min" "9 / 12 hr", "One ring closed, on pace
+  for all three.", "Steps 8,412" "Heart rate 72 bpm" "Sleep 7 h 24 m",
+  "This week / Nov 23 to 29 · goal hit 2 of 7 / 8,637 avg steps a day",
+  "10k" goal label, day letters M T W T F S S, "Recent workouts" +
+  "See all", workout rows "Today, 7:05 AM" etc. en number grouping
+  ("8,412") vs ru non-breaking space ("8 412") ✓.
+- **Two deviations from the reference found on device (fixed):**
+  1. en day subtitle rendered **"tuesday, November 17"** —
+     `fullDate()` lowercases the weekday for the ru convention
+     ("вторник, 17 ноября"), which is wrong for en; the original preview
+     shows "Tuesday, November 17" (verified in `cal-today.json` /
+     `snap1.txt`). Fix in `calendar-agenda.tsx`: cap only for
+     `en-US` (`tag === "ru-RU" ? wd : cap(wd)`).
+  2. en streak pill **"12-day streak"** vs original "12 day streak"
+     (verified in `fit-header.json`). Fix: `fit_streak` en dict value
+     `"{n} day streak"`.
+- **en + dark** (theme → «Dark»): Tasks palette exact (indicator
+  `#2563EB`, violet card `#1C1532`, accent `#8B5CF6`, badge `#1C1C1F`,
+  now-pill `#FF453A`); Health palette exact (track `#FF2D55`, bars
+  `#2A2A2F`/`#56565E`/`#FAFAFA` selected/`#FF5A45` today).
+- **Gotchas hit on device:**
+  - A tap issued immediately after closing a native alert is swallowed
+    by the dismiss animation (hit 3×: quick-add "Focus time", "See all").
+    Re-tap works; not an app bug.
+  - A screenshot taken immediately after a bottom-tab switch can capture
+    the *previous* screen (transition not finished) — the accessibility
+    listing taken afterwards proves the actual state; re-shoot if pixels
+    look wrong. (One "mystery grey band" screenshot turned out to be the
+    Settings screen mid-transition: `#141416` = settings dark card,
+    `#0A0A0A` = nav dark background.)
+  - `mobile_batch_commands` `delay` step expects `milliseconds`, not `ms`.
+  - APK reinstall clears the session → demo re-login needed.
+- **Regression pass (same build):** Home tab — AI input + "Today" card
+  render, **"3 Active tasks" tile reads the local `tasks` table**
+  (stage-6/7 regression item) ✓; Money tab (transaction-history pattern,
+  en labels, $4,676.00 in / $1,054.15 out) ✓; Food tab (week strip) ✓;
+  tab bar order Home / Tasks / Money / **Health** / Food / Settings ✓
+  (Health between Money and Food).
+- **Settings restored to the user's original state:** Язык = Русский,
+  Тема = Тёмная ✓.
+- **Second build with the two fixes:** typecheck clean, lint 0 problems;
+  rebuilt the arm64 release APK, reinstalled, re-signed in (session lost
+  again), re-verified in en: Tasks subtitle now "Tuesday, November 17"
+  and Health streak pill "12 day streak"; settings switched back to
+  Русский + Тёмная afterwards.

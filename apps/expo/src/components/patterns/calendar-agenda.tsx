@@ -166,7 +166,9 @@ function useFmt() {
                 month: "long",
                 day: "numeric",
               });
-        return `${wd.toLowerCase()}, ${rest}`;
+        // ru weekdays are lowercase by convention ("вторник, 17 ноября"),
+        // en keeps the capital from the reference ("Tuesday, November 17").
+        return `${tag === "ru-RU" ? wd : cap(wd)}, ${rest}`;
       },
       /** week strip date number */
       dayNum: (iso: string) => String(d(iso).getDate()),

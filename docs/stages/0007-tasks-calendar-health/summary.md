@@ -1,6 +1,6 @@
 # Stage 0007 — Final Report
 
-**Completed:** 2026-12-12
+**Completed:** 2026-12-12 (device pass addendum: 2026-12-13)
 
 ## 1. What was done
 
@@ -114,14 +114,35 @@ entrances.
   problems (in `apps/expo`).
 - `npx expo export --platform ios` — full bundle smoke test passed (Hermes
   bundle built with both new screens).
-- **No device pass this stage**: the physical device is disconnected
-  (user instruction). Fidelity therefore rests on the recorded reference
-  data (appendices A/B) — palettes, geometry, typography, sample data and
-  interaction states were captured from the live preview in both themes.
-  First on-device visual check is expected as soon as the device is back
-  (next stage or ad-hoc).
+- **Device pass completed 2026-12-13** (Galaxy A56 `SM-A566B`, Android
+  17; arm64 release APK per `docs/OPS.md`; full detail in the 2026-12-13
+  section of `log.md`): full matrix **ru/en × dark/light** on both tabs.
+  Every palette value probed from device screenshots matches appendices
+  A/B exactly (dark: indicator `#2563EB`, cards `#1C1532`/badge
+  `#1C1C1F`, now-pill `#FF453A`, ring track `#FF2D55`, bars
+  `#2A2A2F`/`#56565E`/`#FF5A45`/selected `#FAFAFA`; light: page
+  `#FFFFFF`/`#F4F4F6`, card `#F3EEFF`, badge `#F1F1F3`, hairline
+  `#E8E8EB`, now-pill `#FF3B30`, segment `#F0F0F3`/active `#191919`,
+  bars `#E4E4E9`/`#BDBDC6`/`#FF4530`/selected `#0A0A0A`; today-tint
+  `rgba(37,99,235,0.26)` over black measured as `#0A1A3D`). The rings
+  card staying dark in light theme matches the original preview. All
+  reference values on screen (Tue badge «4 события · 3 ч 30 м», Wed
+  «2 события · 2 ч 45 м», steps/kcal/minutes week arrays, averages
+  8 637/518/36, goal-hit 2/2/4 of 7, streak 12) confirmed; all
+  interactions exercised (day switching + sliding indicator, expand +
+  remind switch, quick-add menu, "Today" pill, metric tabs, bar
+  selection + bubble, empty day, every "coming soon" stub in both
+  locales — alert title «Ментат»/"Mentat").
+- The device pass caught **two minor en deviations**, fixed and
+  re-verified on a second APK build: day subtitle "tuesday, November
+  17" → "Tuesday, November 17" (`fullDate()` capitalized only for en)
+  and streak pill "12-day streak" → "12 day streak" (`fit_streak` en).
 - Regression: Home tab's task card still reads the local `tasks` table
-  (unchanged); Money/Food/Settings tabs untouched; web service untouched.
+  (the "3 Active tasks" tile rendered from it on device); Money/Food/
+  Settings tabs render fine; tab bar order Home / Tasks / Money /
+  Health / Food / Settings confirmed; web service untouched.
+- User's original app settings (Русский + Тёмная) restored after the
+  matrix run.
 
 ## 3. Gotchas worth remembering
 
@@ -164,5 +185,5 @@ entrances.
   sample data — replace with real clock/today when wiring data; the
   now-indicator and "UP NEXT" eyebrow are computed from `week.nowMin` /
   `event time` already, so they follow the data.
-- Visual sign-off on device (both themes × both locales) is pending the
-  device being reconnected.
+- Visual sign-off on device (both themes × both locales) completed
+  2026-12-13 — see the device-pass section of `log.md`.
