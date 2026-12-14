@@ -405,6 +405,14 @@ function medRowToDef(r: Med): MedDef {
  * Maps local `meds` + `health_entries` rows into the screen data: the
  * 7-day window (older rows fall outside and are not shown), vitals and
  * dose events grouped by day + slot, the regimen as MedDef[].
+ *
+ * `now` is the WINDOW ANCHOR — "today" per the caller (the route passes
+ * the stage-0012 `useToday()` local-midnight value so the window slides
+ * at midnight; standalone/sample callers pass nothing = the wall clock).
+ * `lateEvening` is a wall-clock property ("is it currently before
+ * local 06:00"), so it is evaluated from `new Date()`, NOT from the
+ * anchor — the anchor is midnight by definition and its hours read 0
+ * all day.
  */
 export function rowsToData(
   rows: HealthEntry[],
@@ -440,7 +448,7 @@ export function rowsToData(
     days,
     todayIndex: days.length - 1,
     meds: medRows.map(medRowToDef),
-    lateEvening: now.getHours() < LATE_EVENING_HOUR,
+    lateEvening: new Date().getHours() < LATE_EVENING_HOUR,
   };
 }
 

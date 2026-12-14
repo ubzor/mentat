@@ -4,21 +4,20 @@ import { AiInput } from "@/components/ai-input";
 import { Card, MutedText, SectionTitle } from "@/components/ui-kit";
 import { listFood, listMoney, listTasks } from "@/data/local";
 import { useLocale } from "@/i18n";
+import { localIso, useToday } from "@/lib/use-today";
 import { useAuth } from "@/store/auth";
 
 /**
- * "Today" in the device's local time (stage 6): the UTC-based
- * `toISOString().slice(0, 10)` would mislabel the day before 03:00 at
- * UTC+3 and desync from the Food page's local-day grouping.
+ * Stage 0012: the "Сегодня" card filters rows by the local day, so it
+ * must re-render when the calendar rolls over at midnight — `useToday()`
+ * flips at 00:00 (and on foreground). (The day stays local-time based:
+ * UTC `toISOString().slice(0, 10)` would mislabel the day before 03:00
+ * at UTC+3 and desync from the Food page's local-day grouping.)
  */
-function today(): string {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-}
-
 export default function HomeScreen() {
   const { t } = useLocale();
   const { user } = useAuth();
+  const today = useToday();
 
   const { data: tasks = [] } = useQuery({
     queryKey: ["tasks", user?.id],
@@ -36,13 +35,16 @@ export default function HomeScreen() {
     enabled: !!user,
   });
 
-  const t0 = today();
+  const t0 = localIso(today);
   const activeTasks = tasks.filter((x) => !x.done).length;
   const moneyToday = money
     .filter((x) => x.date === t0)
     .reduce((s, x) => s + (x.type === "income" ? x.amountCents : -x.amountCents), 0);
+  // Stage 0012: group food by the LOCAL day, like the Food tab does —
+  // `eatenAt.slice(0, 10)` is the UTC date of the ISO string, which
+  // miscounts entries logged between local 00:00 and 03:00 (UTC+3).
   const kcalToday = food
-    .filter((x) => x.eatenAt.slice(0, 10) === t0)
+    .filter((x) => localIso(new Date(x.eatenAt)) === t0)
     .reduce((s, x) => s + x.kcal, 0);
 
   return (

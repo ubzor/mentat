@@ -2,7 +2,10 @@
 
 ## Backend + web + ASR
 
-- **Start:** `cd /var/www/mentat && pnpm dev`
+- **Start (detached):** `cd /var/www/mentat && setsid nohup pnpm dev > /tmp/mentat-dev.log 2>&1 &`
+  (2026-12-15: the agent's plain background-shell `pnpm dev` dies on
+  the shell command's timeout and takes the backend + ASR down with
+  it — run it detached; logs in `/tmp/mentat-dev.log`).
   (Turborepo; starts **two** services in parallel:
   - `web` — Next.js dev server on port 3000, listens on `0.0.0.0`
   - `@mentat/asr` (`packages/asr/scripts/start.sh`) — the local GigaAM

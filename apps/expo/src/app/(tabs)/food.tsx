@@ -10,6 +10,7 @@ import NutritionLogPattern, {
   type FoodLogEntry,
   type FoodUpdatePatch,
 } from "@/components/patterns/nutrition-log";
+import { useToday } from "@/lib/use-today";
 import { useAuth } from "@/store/auth";
 
 /**
@@ -28,6 +29,9 @@ import { useAuth } from "@/store/auth";
 export default function FoodScreen() {
   const { user, token } = useAuth();
   const qc = useQueryClient();
+  // Stage 0012: the local day, flipping at midnight — the 7-day window's
+  // anchor and a memo dep, so "Сегодня" slides to the new day.
+  const today = useToday();
 
   const { data: food = [] } = useQuery({
     queryKey: ["food", user?.id],
@@ -36,8 +40,8 @@ export default function FoodScreen() {
   });
 
   const data = useMemo<Data | null>(
-    () => (user ? rowsToData(food) : null),
-    [food, user],
+    () => (user ? rowsToData(food, today) : null),
+    [food, user, today],
   );
 
   if (!user || !data) return null;

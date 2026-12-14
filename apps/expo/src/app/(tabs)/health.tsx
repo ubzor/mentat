@@ -15,6 +15,7 @@ import HealthLogPattern, {
   type Actions,
   type Data,
 } from "@/components/patterns/medication-reminders";
+import { useToday } from "@/lib/use-today";
 import { useAuth } from "@/store/auth";
 
 /**
@@ -36,6 +37,10 @@ import { useAuth } from "@/store/auth";
 export default function HealthScreen() {
   const { user } = useAuth();
   const qc = useQueryClient();
+  // Stage 0012: the local day, flipping at midnight (timer + foreground
+  // re-check) — it is the 7-day window's anchor and a memo dep, so the
+  // window slides to the new day when the calendar rolls over.
+  const today = useToday();
 
   const { data: meds = [] } = useQuery({
     queryKey: ["meds", user?.id],
@@ -49,8 +54,8 @@ export default function HealthScreen() {
   });
 
   const data = useMemo<Data | null>(
-    () => (user ? rowsToData(health, meds) : null),
-    [health, meds, user],
+    () => (user ? rowsToData(health, meds, today) : null),
+    [health, meds, user, today],
   );
 
   if (!user || !data) return null;
