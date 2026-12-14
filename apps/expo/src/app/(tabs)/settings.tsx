@@ -4,12 +4,14 @@ import SettingsPattern from "@/components/patterns/settings";
 import { SERVER_URL } from "@/config";
 import { useLocale } from "@/i18n";
 import { clearAuth, useAuth } from "@/store/auth";
+import { useSettings } from "@/store/settings";
 import { useTheme } from "@/store/theme";
 
 export default function SettingsScreen() {
   const { locale, setLocale } = useLocale();
   const { user } = useAuth();
   const { mode: themeMode, setMode: setThemeMode } = useTheme();
+  const { voiceConfirm, setVoiceConfirm } = useSettings();
   const router = useRouter();
 
   const signOut = async () => {
@@ -26,8 +28,9 @@ export default function SettingsScreen() {
         version: Constants.expoConfig?.version ?? "1.0.0",
         locale,
         themeMode,
+        voiceConfirm,
       }}
-      on={{ setLocale, setThemeMode, signOut }}
+      on={{ setLocale, setThemeMode, setVoiceConfirm, signOut }}
     />
   );
 }

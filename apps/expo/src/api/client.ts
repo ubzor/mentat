@@ -116,6 +116,14 @@ export const api = {
       token,
     }),
 
+  /**
+   * Stage 0010: base URL (ws://…) of the local GigaAM ASR server. The
+   * app then opens `${url}/stream?token=…` directly and streams PCM16
+   * 16 kHz frames over WebSocket.
+   */
+  aiAsrUrl: (token: string) =>
+    request<{ url: string }>("/api/ai/asr", { token }),
+
   /** Manual food add: name + grams → the server AI estimates the values. */
   aiFoodEstimate: (title: string, grams: number, token: string) =>
     request<{ kcal: number; protein: number; fat: number; carbs: number }>(

@@ -68,19 +68,19 @@ const ParsedResult = z.object({
   actions: z.array(ParsedAction),
 });
 
-const RULES_RU = `Разбери фразу пользователя на отдельные действия приложения Mentat.
+const RULES_RU = `Разбери фразу пользователя на отдельные действия приложения Mentat. Названия (поле title) формулируй на русском языке, как в фразе пользователя.
 Возможные типы действий:
 - task: задача или напоминание. Поля: title (название), note (заметка, если есть), date (дата YYYY-MM-DD, только если указана).
 - money: трата, покупка или доход. Поля: title (что), amountCents (сумма в копейках: число, указанное пользователем, умножить на 100, например "250" -> 25000), entryType ("expense" — расход, "purchase" — покупка, "income" — доход), date (YYYY-MM-DD, если указана).
-- food: приём пищи. Поля: title (что съел), kcal (калории в ккал — если не указаны, реалистично оцени), protein/fat/carbs (граммы — всегда оцени для съеденной порции), grams (общие граммы — только если количество в граммах прямо указано в фразе).
+- food: приём пищи. Поля: title (название продукта без указания количества, например "гречка"), kcal (калории в ккал — если не указаны, реалистично оцени ВСЮ съеденную порцию: если в фразе есть граммы, пересчитай на них, а не на 100 г), protein/fat/carbs (граммы — для ВСЕЙ съеденной порции в готовом виде, а не на 100 г), grams (общие граммы — только если количество в граммах прямо указано в фразе; это вес готовой еды). ВАЖНО: оценивай еду в ГОТОВОМ виде, готовую к употреблению (варёная каша, а не сухая крупа). Ориентиры для готовой еды (ккал на 100 г): гречка варёная — 110 (не 340, как у сухой крупы!), рис варёный — 130, макароны варёные — 130, куриная грудка готовая — 165.
 Если в фразе нет ни одного понятного действия — верни пустой массив actions.
 Возвращай только то, что прямо сказано в фразе, не выдумывай детали.`;
 
-const RULES_EN = `Parse the user phrase into separate actions of the Mentat app.
+const RULES_EN = `Parse the user phrase into separate actions of the Mentat app. Phrase titles (the title field) in the user's language.
 Possible action types:
 - task: a task or reminder. Fields: title, note (if any), date (YYYY-MM-DD, only if mentioned).
 - money: an expense, purchase or income. Fields: title, amountCents (smallest currency unit: the number the user said multiplied by 100, e.g. "250" -> 25000), entryType ("expense" | "purchase" | "income"), date (YYYY-MM-DD, if mentioned).
-- food: a meal. Fields: title (what was eaten), kcal (kilocalories — estimate realistically if not stated), protein/fat/carbs (grams — always estimate for the eaten portion), grams (total grams — only if a gram amount is explicitly stated in the phrase).
+- food: a meal. Fields: title (the food name WITHOUT the amount, e.g. "buckwheat"), kcal (kilocalories — if not stated, estimate the WHOLE eaten portion realistically: if the phrase states grams, scale to them, not to 100 g), protein/fat/carbs (grams — for the WHOLE eaten portion in its ready state, not per 100 g), grams (total grams — only if a gram amount is explicitly stated in the phrase; that is the weight of the ready food). IMPORTANT: estimate food in its COOKED, ready-to-eat state (cooked porridge, not dry groats). Reference values for ready food (kcal per 100 g): cooked buckwheat — 110 (not 340 like dry groats!), cooked rice — 130, cooked pasta — 130, cooked chicken breast — 165.
 If there is no recognizable action in the phrase, return an empty actions array.
 Return only what is explicitly stated in the phrase; do not invent details.`;
 
@@ -133,15 +133,17 @@ export type FoodEstimate = z.infer<typeof FoodEstimate>;
  * numbers on the order of standard food composition tables.
  */
 const ESTIMATE_RU = `Оцени пищевую ценность порции по шагам.
-Шаг 1. Разложи блюдо на ингредиенты и назначь каждому примерный вес в граммах так, чтобы сумма весов равнялась указанному количеству порции.
-Шаг 2. Для каждого ингредиента возьми калорийность и белки/жиры/углеводы на 100 г из стандартных таблиц химического состава продуктов. Примеры ориентиров (ккал на 100 г; белки/жиры/углеводы в г на 100 г): хлеб пшеничный — 265; 9/3/50. Хлеб ржаной — 215; 7/1/41. Батон — 290; 9/3/56. Паштет печёночный — 220; 10/20/1. Куриная печень — 150; 17/8/0.
+ВАЖНО: указанное количество — это вес еды в ГОТОВОМ, готовом к употреблению виде (приготовленной: сваренной, приготовленной на плите, подогретой), а НЕ вес сухих или сырых ингредиентов. Бери калорийность и макросы на 100 г именно готового продукта (варёная гречка — не сухая крупа, приготовленное мясо — не сырое).
+Шаг 1. Разложи блюдо на ингредиенты и назначь каждому примерный вес в граммах так, чтобы сумма весов равнялась указанному количеству готовой порции.
+Шаг 2. Для каждого ингредиента возьми калорийность и белки/жиры/углеводы на 100 г готового продукта из стандартных таблиц химического состава. Примеры ориентиров (ккал на 100 г; белки/жиры/углеводы в г на 100 г): готовая варёная гречка — 110; 3.4/0.6/21 (сухая крупа — 343). Варёный рис — 130; 2.7/0.3/28 (сухой — 350). Куриная грудка готовая (варёная/запечённая) — 165; 31/3.6/0. Хлеб пшеничный — 265; 9/3/50. Хлеб ржаной — 215; 7/1/41. Батон — 290; 9/3/56. Паштет печёночный — 220; 10/20/1. Куриная печень — 150; 17/8/0.
 Шаг 3. Пересчитай значения каждого ингредиента на его фактический вес в порции и просуммируй.
 Шаг 4. Проверка: kcal = 4*белки + 9*жиры + 4*углеводы.
 Верни только итог для ВСЕЙ порции: kcal — килокалории (целое число), protein/fat/carbs — белки/жиры/углеводы в граммах (округлить до 0.1).`;
 
 const ESTIMATE_EN = `Estimate the nutritional value of a portion step by step.
-Step 1. Break the dish into ingredients and assign each an approximate weight in grams so the weights sum to the given portion amount.
-Step 2. For each ingredient take the kcal and protein/fat/carbs per 100 g from standard food composition tables. Reference points (kcal per 100 g; protein/fat/carbs in g per 100 g): white bread — 265; 9/3/50. Rye bread — 215; 7/1/41. Baguette — 290; 9/3/56. Liver pâté — 220; 10/20/1. Chicken liver — 150; 17/8/0.
+IMPORTANT: the given amount is the weight of the food in its COOKED, ready-to-eat state (prepared: boiled, cooked, reheated), NOT the weight of dry or raw ingredients. Take the kcal and macros per 100 g of the ready product (cooked buckwheat, not dry groats; prepared meat, not raw).
+Step 1. Break the dish into ingredients and assign each an approximate weight in grams so the weights sum to the given amount of the ready portion.
+Step 2. For each ingredient take the kcal and protein/fat/carbs per 100 g of the ready product from standard food composition tables. Reference points (kcal per 100 g; protein/fat/carbs in g per 100 g): cooked buckwheat (groats) — 110; 3.4/0.6/21 (dry groats — 343). Cooked white rice — 130; 2.7/0.3/28 (dry — 350). Cooked chicken breast (boiled/baked) — 165; 31/3.6/0. White bread — 265; 9/3/50. Rye bread — 215; 7/1/41. Baguette — 290; 9/3/56. Liver pâté — 220; 10/20/1. Chicken liver — 150; 17/8/0.
 Step 3. Scale each ingredient's values to its actual weight in the portion and sum them up.
 Step 4. Check: kcal = 4*protein + 9*fat + 4*carbs.
 Return only the total for the WHOLE portion: kcal — kilocalories (whole number), protein/fat/carbs — grams (round to 0.1).`;

@@ -1,10 +1,21 @@
 # Mentat — Operations Runbook
 
-## Backend + web
+## Backend + web + ASR
 
 - **Start:** `cd /var/www/mentat && pnpm dev`
-  (Turborepo; Next.js dev server on port 3000, listens on `0.0.0.0`)
+  (Turborepo; starts **two** services in parallel:
+  - `web` — Next.js dev server on port 3000, listens on `0.0.0.0`
+  - `@mentat/asr` (`packages/asr/scripts/start.sh`) — the local GigaAM
+    streaming ASR server on port 8100 (model loaded at startup, ~5 s on
+    CPU). Ctrl+C at the root stops both.)
 - **Web UI:** `http://10.93.0.89:3000` (LAN) or `http://localhost:3000`
+- **ASR server:** `http://10.93.0.89:8100` (WS endpoint `/stream`, health
+  `GET /health`). Source: `/var/www/gigaam/asr_server.py` (note: the GigaAM
+  checkout was renamed from `/var/www/giagaam` on 2026-12-14, stage 0010).
+  Voice path: app mic → PCM16 16 kHz mono over WS (URL obtained from the
+  authenticated `GET /api/ai/asr`) → GigaAM `v4_rnnt` streaming (160 ms
+  context, CPU — the GTX 1060 is unsupported by torch 2.14.1+cu130) → final
+  text → `POST /api/ai/parse` (LLM) → actions.
 - **Demo login:** `demo@mentat.local` / `demo1234`
 - **DB:** `apps/next/data/mentat.db` (SQLite via `@libsql/client`)
 - **Server env:** `apps/next/.env.local`
@@ -15,7 +26,17 @@
     https://ai.tfl.su/v1/models`.)
   - `AI_MODEL=qwen3.8-27b` (the only model served by the live host as of 2026-12-14;
     previously `qwen4-35b-a3b` on `ai2.tfl.su`)
-  - `WHISPER_MODEL=` — empty; voice input disabled until an ASR endpoint is supplied
+  - `WHISPER_MODEL=` — empty; the old Whisper path (`POST /api/ai/transcribe`) is
+    dead code now, superseded by local GigaAM (stage 0010)
+  - `ASR_PUBLIC_URL=ws://10.93.0.89:8100` — returned to the app by
+    `GET /api/ai/asr` (LAN address of the ASR server)
+  - `ASR_INTERNAL_URL=http://127.0.0.1:8100` — used by the backend's health probe
+    (same endpoint answers 503 `asr_unavailable` while the server is down)
+  - Knobs consumed by `asr_server.py` itself (env of the Python process,
+    defaults work on this box): `ASR_HOST=0.0.0.0`, `ASR_PORT=8100`,
+    `ASR_MODEL=v4_rnnt`, `ASR_CONTEXT_MS=160` (160/320/640),
+    `ASR_BACKEND_URL=http://127.0.0.1:3000` (token verification via `/api/me`),
+    `ASR_MAX_SECONDS=600`
   - `WEB_BASE_URL=http://localhost:3000` — base URL baked into password-reset
     links (`/api/auth/forgot-password` returns the link as `devResetUrl` outside
     production so the loop is testable; in production it must point at the public
@@ -87,8 +108,17 @@ are throttled to ~1 KB/s here.)
 
 ## Known limitations
 
-- **Voice input:** the AI server (vLLM) has no `/v1/audio/transcriptions`; the
-  voice button returns `502 ai_error` until an ASR endpoint is supplied.
+- **Voice input (stage 0010):** local GigaAM streaming ASR works (see "Backend
+  + web + ASR"). Remaining rough edges:
+  - The app's session token travels in the WS URL query string
+    (`/stream?token=…`), so it lands in the ASR server's access log (uvicorn).
+    Acceptable for a single-user LAN MVP; RN's WebSocket does support custom
+    handshake headers, so a follow-up can move it to `Authorization`.
+  - One concurrent stream at a time (a second caller gets `{"error":"busy"}`
+    → app shows `ai_busy`).
+  - If the hardware does not deliver 16 kHz (Android may pick 48 kHz), the
+    server resamples via `torchaudio` (declared by the app in the
+    `{"type":"start","sampleRate":…}` message).
 - **Password-reset email is a stub:** there is no email provider (no SMTP/Resend/SES),
   so `POST /api/auth/forgot-password` prints the reset link to the server console
   (`[email] (stub …)` in `pnpm dev` output) and returns it as `devResetUrl` outside

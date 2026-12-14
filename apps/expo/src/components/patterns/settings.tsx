@@ -18,6 +18,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
+  AudioLines,
   Bell,
   ChevronRight,
   Cloud,
@@ -64,12 +65,16 @@ export type Data = {
   version: string;
   locale: Locale;
   themeMode: ThemeMode;
+  /** Confirm voice-recognized actions (stage 0010 pt.3). */
+  voiceConfirm: boolean;
 };
 export type Actions = {
   /** Switch the app language (ru ⇄ en). */
   setLocale?: (locale: Locale) => void;
   /** Set the theme mode (system | light | dark). */
   setThemeMode?: (mode: ThemeMode) => void;
+  /** Toggle "confirm voice-recognized actions". */
+  setVoiceConfirm?: (on: boolean) => void;
   /** Sign the user out. */
   signOut?: () => void;
 };
@@ -82,6 +87,7 @@ const SAMPLE: Data = {
   version: '1.0.0',
   locale: 'en',
   themeMode: 'system',
+  voiceConfirm: true,
 };
 
 // ─── Palette ────────────────────────────────────────────────────────────────
@@ -98,7 +104,7 @@ const STORAGE_PARTS = [
 ] as const;
 
 type Link = { id: string; label: string; icon: LucideIcon; tint: string; value?: string };
-type Toggle = { id: string; label: string; icon: LucideIcon; tint: string; on: boolean };
+type Toggle = { id: string; label: string; icon: LucideIcon; tint: string; on: boolean; hint?: string };
 
 const MODES = [
   { id: 'system', labelKey: 'theme_system', icon: Smartphone },
@@ -222,6 +228,7 @@ function Switch({ on, pressed }: { on: boolean; pressed: SharedValue<number> }) 
 }
 
 function SwitchRow({ item, onToggle, delay, first }: { item: Toggle; onToggle: () => void; delay: number; first?: boolean }) {
+  const c = usePalette();
   const pressed = useSharedValue(0);
   return (
     <RowShell delay={delay} first={first}>
@@ -236,9 +243,16 @@ function SwitchRow({ item, onToggle, delay, first }: { item: Toggle; onToggle: (
         className="min-h-[52px] flex-row items-center gap-[12px] px-[14px]"
       >
         <IconTile icon={item.icon} tint={item.tint} />
-        <Text numberOfLines={1} className="flex-1 text-[16px] font-medium text-foreground">
-          {item.label}
-        </Text>
+        <View className="flex-1 gap-[2px]">
+          <Text numberOfLines={1} className="text-[16px] font-medium text-foreground">
+            {item.label}
+          </Text>
+          {item.hint ? (
+            <Text numberOfLines={2} className="text-[13px] leading-[17px]" style={{ color: c.muted }}>
+              {item.hint}
+            </Text>
+          ) : null}
+        </View>
         <Switch on={item.on} pressed={pressed} />
       </Pressable>
     </RowShell>
@@ -417,6 +431,17 @@ export default function SettingsScreen({ data = SAMPLE, on = {} }: Props) {
   ];
 
   const toggles: Toggle[] = [
+    {
+      // Wired to the app's settings store (stage 0010 pt.3): ON keeps the
+      // current flow (transcription popover + confirm form), OFF adds the
+      // LLM's actions automatically.
+      id: 'voiceConfirm',
+      label: t('voice_confirm'),
+      hint: t('voice_confirm_hint'),
+      icon: AudioLines,
+      tint: ACCENT,
+      on: data.voiceConfirm,
+    },
     { id: 'notifications', label: t('notifications'), icon: Bell, tint: '#F43F5E', on: true },
     { id: 'faceId', label: t('face_id'), icon: ScanFace, tint: '#10B981', on: true },
     { id: 'haptics', label: t('haptics'), icon: Vibrate, tint: '#F59E0B', on: false },
@@ -483,7 +508,11 @@ export default function SettingsScreen({ data = SAMPLE, on = {} }: Props) {
               item={item}
               first={i === 0}
               delay={300 + i * 45}
-              onToggle={comingSoon}
+              onToggle={
+                item.id === 'voiceConfirm'
+                  ? () => on.setVoiceConfirm?.(!data.voiceConfirm)
+                  : comingSoon
+              }
             />
           ))}
           <LinkRow item={language} delay={300 + toggles.length * 45} onPress={() => on.setLocale?.(data.locale === 'ru' ? 'en' : 'ru')} />
