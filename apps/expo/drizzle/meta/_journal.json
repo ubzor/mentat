@@ -15,6 +15,13 @@
       "when": 1797064151582,
       "tag": "0001_lumpy_bug",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1797271305939,
+      "tag": "0002_cynical_the_hood",
+      "breakpoints": true
     }
   ]
 }

@@ -1,5 +1,5 @@
 import { eq } from "drizzle-orm";
-import { foodEntries, moneyEntries, tasks } from "@mentat/db";
+import { foodEntries, healthEntries, meds, moneyEntries, tasks } from "@mentat/db";
 import { getAuthedUser } from "@/lib/auth";
 import { db } from "@/lib/db";
 
@@ -26,6 +26,12 @@ export async function GET(req: Request) {
       .select()
       .from(foodEntries)
       .where(eq(foodEntries.userId, user.id))
+      .all(),
+    meds: await d.select().from(meds).where(eq(meds.userId, user.id)).all(),
+    health: await d
+      .select()
+      .from(healthEntries)
+      .where(eq(healthEntries.userId, user.id))
       .all(),
   };
   return Response.json(data);

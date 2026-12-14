@@ -1,6 +1,13 @@
 import { SERVER_URL } from "@/config";
 import type { ParsedAction } from "@mentat/ai";
-import type { FoodEntry, MoneyEntry, Task, User } from "@mentat/db";
+import type {
+  FoodEntry,
+  HealthEntry,
+  Med,
+  MoneyEntry,
+  Task,
+  User,
+} from "@mentat/db";
 
 export interface SafeUser {
   id: string;
@@ -18,6 +25,8 @@ export interface SyncData {
   tasks: Task[];
   money: MoneyEntry[];
   food: FoodEntry[];
+  meds: Med[];
+  health: HealthEntry[];
 }
 
 export interface SyncPayload {
@@ -25,11 +34,15 @@ export interface SyncPayload {
     tasks: Task[];
     money: MoneyEntry[];
     food: FoodEntry[];
+    meds: Med[];
+    health: HealthEntry[];
   };
   deletes: {
     tasks: string[];
     money: string[];
     food: string[];
+    meds: string[];
+    health: string[];
   };
 }
 

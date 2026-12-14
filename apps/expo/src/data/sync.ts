@@ -2,7 +2,14 @@ import { eq } from "drizzle-orm";
 import NetInfo from "@react-native-community/netinfo";
 import { api, type SyncPayload } from "@/api/client";
 import { getDb } from "@/db";
-import { foodEntries, moneyEntries, outbox, tasks } from "@/db/schema-client";
+import {
+  foodEntries,
+  healthEntries,
+  meds,
+  moneyEntries,
+  outbox,
+  tasks,
+} from "@/db/schema-client";
 import { useAuth } from "@/store/auth";
 
 /**
@@ -43,19 +50,25 @@ export async function syncNow(): Promise<boolean> {
     const ops = d.select().from(outbox).all();
     if (ops.length > 0) {
       const payload: SyncPayload = {
-        upserts: { tasks: [], money: [], food: [] },
-        deletes: { tasks: [], money: [], food: [] },
+        upserts: { tasks: [], money: [], food: [], meds: [], health: [] },
+        deletes: { tasks: [], money: [], food: [], meds: [], health: [] },
       };
       for (const op of ops) {
         if (op.op === "upsert" && op.payload) {
           const row = JSON.parse(op.payload);
           if (op.table === "tasks") payload.upserts.tasks.push(row);
           else if (op.table === "money") payload.upserts.money.push(row);
-          else payload.upserts.food.push(row);
+          else if (op.table === "food") payload.upserts.food.push(row);
+          else if (op.table === "meds") payload.upserts.meds.push(row);
+          else payload.upserts.health.push(row);
         } else if (op.op === "delete" && op.rowId) {
           if (op.table === "tasks") payload.deletes.tasks.push(op.rowId);
-          else if (op.table === "money") payload.deletes.money.push(op.rowId);
-          else payload.deletes.food.push(op.rowId);
+          else if (op.table === "money")
+            payload.deletes.money.push(op.rowId);
+          else if (op.table === "food")
+            payload.deletes.food.push(op.rowId);
+          else if (op.table === "meds") payload.deletes.meds.push(op.rowId);
+          else payload.deletes.health.push(op.rowId);
         }
       }
       await api.sync(payload, token);
@@ -70,9 +83,13 @@ export async function syncNow(): Promise<boolean> {
     d.delete(tasks).where(eq(tasks.userId, user.id)).run();
     d.delete(moneyEntries).where(eq(moneyEntries.userId, user.id)).run();
     d.delete(foodEntries).where(eq(foodEntries.userId, user.id)).run();
+    d.delete(meds).where(eq(meds.userId, user.id)).run();
+    d.delete(healthEntries).where(eq(healthEntries.userId, user.id)).run();
     for (const row of data.tasks) d.insert(tasks).values(row).run();
     for (const row of data.money) d.insert(moneyEntries).values(row).run();
     for (const row of data.food) d.insert(foodEntries).values(row).run();
+    for (const row of data.meds) d.insert(meds).values(row).run();
+    for (const row of data.health) d.insert(healthEntries).values(row).run();
 
     notify();
     return true;

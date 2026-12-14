@@ -1,9 +1,9 @@
 import { and, eq, inArray } from "drizzle-orm";
 import { z } from "zod";
-import { foodEntries, moneyEntries, tasks } from "@mentat/db";
+import { foodEntries, healthEntries, meds, moneyEntries, tasks } from "@mentat/db";
 import { getAuthedUser } from "@/lib/auth";
 import { db } from "@/lib/db";
-import type { FoodEntry, MoneyEntry, Task } from "@mentat/db";
+import type { FoodEntry, HealthEntry, Med, MoneyEntry, Task } from "@mentat/db";
 
 export const runtime = "nodejs";
 
@@ -43,21 +43,55 @@ const foodRow = z.object({
   updatedAt: z.string(),
 });
 
+const medRow = z.object({
+  id: z.string(),
+  userId: z.string(),
+  name: z.string(),
+  qty: z.number().int(),
+  unit: z.enum(["tablet", "capsule", "puff", "drop"]),
+  amount: z.string().nullable(),
+  slot: z.enum(["morning", "evening", "bedtime"]),
+  time: z.string(),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+});
+
+const healthRow = z.object({
+  id: z.string(),
+  userId: z.string(),
+  kind: z.enum(["bp", "pulse", "weight", "med"]),
+  date: z.string(),
+  slot: z.enum(["morning", "evening", "bedtime"]),
+  systolic: z.number().int().nullable(),
+  diastolic: z.number().int().nullable(),
+  bpm: z.number().int().nullable(),
+  weightKg: z.number().nullable(),
+  medId: z.string().nullable(),
+  medName: z.string().nullable(),
+  recordedAt: z.string().nullable(),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+});
+
 const Body = z.object({
   upserts: z
     .object({
       tasks: z.array(taskRow).default([]),
       money: z.array(moneyRow).default([]),
       food: z.array(foodRow).default([]),
+      meds: z.array(medRow).default([]),
+      health: z.array(healthRow).default([]),
     })
-    .default({ tasks: [], money: [], food: [] }),
+    .default({ tasks: [], money: [], food: [], meds: [], health: [] }),
   deletes: z
     .object({
       tasks: z.array(z.string()).default([]),
       money: z.array(z.string()).default([]),
       food: z.array(z.string()).default([]),
+      meds: z.array(z.string()).default([]),
+      health: z.array(z.string()).default([]),
     })
-    .default({ tasks: [], money: [], food: [] }),
+    .default({ tasks: [], money: [], food: [], meds: [], health: [] }),
 });
 
 /**
@@ -79,7 +113,7 @@ export async function PUT(req: Request) {
   const { upserts, deletes } = parsed.data;
 
   const d = await db();
-  const applied = { tasks: 0, money: 0, food: 0, deleted: 0 };
+  const applied = { tasks: 0, money: 0, food: 0, meds: 0, health: 0, deleted: 0 };
 
   for (const row of upserts.tasks) {
     if (row.userId !== user.id) continue;
@@ -127,6 +161,38 @@ export async function PUT(req: Request) {
     }
     applied.food++;
   }
+  for (const row of upserts.meds) {
+    if (row.userId !== user.id) continue;
+    const existing = await d
+      .select()
+      .from(meds)
+      .where(eq(meds.id, row.id))
+      .get();
+    if (!existing) {
+      await d.insert(meds).values(row as Med).run();
+    } else if (existing.updatedAt <= row.updatedAt) {
+      await d.update(meds).set(row as Med).where(eq(meds.id, row.id)).run();
+    }
+    applied.meds++;
+  }
+  for (const row of upserts.health) {
+    if (row.userId !== user.id) continue;
+    const existing = await d
+      .select()
+      .from(healthEntries)
+      .where(eq(healthEntries.id, row.id))
+      .get();
+    if (!existing) {
+      await d.insert(healthEntries).values(row as HealthEntry).run();
+    } else if (existing.updatedAt <= row.updatedAt) {
+      await d
+        .update(healthEntries)
+        .set(row as HealthEntry)
+        .where(eq(healthEntries.id, row.id))
+        .run();
+    }
+    applied.health++;
+  }
 
   if (deletes.tasks.length) {
     const res = await d
@@ -150,6 +216,24 @@ export async function PUT(req: Request) {
     const res = await d
       .delete(foodEntries)
       .where(and(inArray(foodEntries.id, deletes.food), eq(foodEntries.userId, user.id)))
+      .returning()
+      .all();
+    applied.deleted += res.length;
+  }
+  if (deletes.meds.length) {
+    const res = await d
+      .delete(meds)
+      .where(and(inArray(meds.id, deletes.meds), eq(meds.userId, user.id)))
+      .returning()
+      .all();
+    applied.deleted += res.length;
+  }
+  if (deletes.health.length) {
+    const res = await d
+      .delete(healthEntries)
+      .where(
+        and(inArray(healthEntries.id, deletes.health), eq(healthEntries.userId, user.id)),
+      )
       .returning()
       .all();
     applied.deleted += res.length;

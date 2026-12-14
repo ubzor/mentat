@@ -7,5 +7,9 @@ export const migrations = [
   {
     "id": "0001_lumpy_bug",
     "sql": "ALTER TABLE `food_entries` ADD `grams` real;"
+  },
+  {
+    "id": "0002_cynical_the_hood",
+    "sql": "CREATE TABLE `health_entries` (\n\t`id` text PRIMARY KEY NOT NULL,\n\t`user_id` text NOT NULL,\n\t`kind` text NOT NULL,\n\t`date` text NOT NULL,\n\t`slot` text NOT NULL,\n\t`systolic` integer,\n\t`diastolic` integer,\n\t`bpm` integer,\n\t`weight_kg` real,\n\t`med_id` text,\n\t`med_name` text,\n\t`recorded_at` text,\n\t`created_at` text DEFAULT (datetime('now')) NOT NULL,\n\t`updated_at` text DEFAULT (datetime('now')) NOT NULL,\n\tFOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE cascade\n);\n--> statement-breakpoint\nCREATE INDEX `health_user_id_idx` ON `health_entries` (`user_id`);--> statement-breakpoint\nCREATE INDEX `health_user_date_idx` ON `health_entries` (`user_id`,`date`);--> statement-breakpoint\nCREATE TABLE `meds` (\n\t`id` text PRIMARY KEY NOT NULL,\n\t`user_id` text NOT NULL,\n\t`name` text NOT NULL,\n\t`qty` integer DEFAULT 1 NOT NULL,\n\t`unit` text DEFAULT 'tablet' NOT NULL,\n\t`amount` text,\n\t`slot` text NOT NULL,\n\t`time` text NOT NULL,\n\t`created_at` text DEFAULT (datetime('now')) NOT NULL,\n\t`updated_at` text DEFAULT (datetime('now')) NOT NULL,\n\tFOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE cascade\n);\n--> statement-breakpoint\nCREATE INDEX `meds_user_id_idx` ON `meds` (`user_id`);"
   }
 ] as const;

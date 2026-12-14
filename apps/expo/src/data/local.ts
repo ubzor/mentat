@@ -1,13 +1,21 @@
-import { and, desc, eq } from "drizzle-orm";
+import { and, asc, desc, eq } from "drizzle-orm";
 import { newId } from "@mentat/db";
 import { getDb } from "@/db";
 import {
   foodEntries,
+  healthEntries,
+  meds,
   moneyEntries,
   outbox,
   tasks,
 } from "@/db/schema-client";
-import type { FoodEntry, MoneyEntry, Task } from "@mentat/db";
+import type {
+  FoodEntry,
+  HealthEntry,
+  Med,
+  MoneyEntry,
+  Task,
+} from "@mentat/db";
 
 /**
  * Local-first data access: every mutation writes to the local database
@@ -16,7 +24,7 @@ import type { FoodEntry, MoneyEntry, Task } from "@mentat/db";
  * Note: the expo-sqlite drizzle driver is synchronous.
  */
 
-export type TableName = "tasks" | "money" | "food";
+export type TableName = "tasks" | "money" | "food" | "meds" | "health";
 
 function queueOp(
   table: TableName,
@@ -243,4 +251,231 @@ export function deleteFood(userId: string, id: string): void {
     .where(and(eq(foodEntries.id, id), eq(foodEntries.userId, userId)))
     .run();
   queueOp("food", "delete", id);
+}
+
+// ── Meds (regimen, stage 0011) ───────────────────────────────────────────
+
+export function listMeds(userId: string): Med[] {
+  const d = getDb();
+  return d
+    .select()
+    .from(meds)
+    .where(eq(meds.userId, userId))
+    .orderBy(asc(meds.slot), asc(meds.time), asc(meds.createdAt))
+    .all();
+}
+
+export function createMed(
+  userId: string,
+  data: {
+    name: string;
+    qty?: number;
+    unit?: Med["unit"];
+    amount?: string | null;
+    slot: Med["slot"];
+    time: string;
+  },
+): Med {
+  const id = newId();
+  const now = nowIso();
+  const row: Med = {
+    id,
+    userId,
+    name: data.name,
+    qty: data.qty ?? 1,
+    unit: data.unit ?? "tablet",
+    amount: data.amount ?? null,
+    slot: data.slot,
+    time: data.time,
+    createdAt: now,
+    updatedAt: now,
+  };
+  const d = getDb();
+  d.insert(meds).values(row).run();
+  queueOp("meds", "upsert", id, row);
+  return row;
+}
+
+export function updateMed(
+  userId: string,
+  id: string,
+  patch: {
+    name?: string;
+    qty?: number;
+    unit?: Med["unit"];
+    amount?: string | null;
+    slot?: Med["slot"];
+    time?: string;
+  },
+): Med | null {
+  const d = getDb();
+  const rows = d
+    .update(meds)
+    .set({ ...patch, updatedAt: nowIso() })
+    .where(and(eq(meds.id, id), eq(meds.userId, userId)))
+    .returning()
+    .all();
+  if (rows.length === 0) return null;
+  queueOp("meds", "upsert", id, rows[0]);
+  return rows[0];
+}
+
+export function deleteMed(userId: string, id: string): void {
+  const d = getDb();
+  d.delete(meds)
+    .where(and(eq(meds.id, id), eq(meds.userId, userId)))
+    .run();
+  queueOp("meds", "delete", id);
+}
+
+// ── Health entries (stage 0011) ──────────────────────────────────────────
+
+/**
+ * One row per (kind, date, slot) for vitals and per (medId, date, slot)
+ * for dose events — re-measuring / re-logging updates the existing row
+ * (last value wins, the id is kept so the last-write-wins sync stays
+ * per-row).
+ */
+
+export function listHealth(userId: string): HealthEntry[] {
+  const d = getDb();
+  return d
+    .select()
+    .from(healthEntries)
+    .where(eq(healthEntries.userId, userId))
+    .orderBy(asc(healthEntries.date), asc(healthEntries.slot))
+    .all();
+}
+
+/**
+ * Upsert a vital (bp / pulse / weight) for (date, slot). `values` carries
+ * exactly the columns of `kind` (systolic+diastolic / bpm / weightKg).
+ */
+export function logVital(
+  userId: string,
+  kind: "bp" | "pulse" | "weight",
+  date: string,
+  slot: "morning" | "evening" | "bedtime",
+  values: {
+    systolic?: number;
+    diastolic?: number;
+    bpm?: number;
+    weightKg?: number;
+  },
+): HealthEntry {
+  const d = getDb();
+  const now = nowIso();
+  const existing = d
+    .select()
+    .from(healthEntries)
+    .where(
+      and(
+        eq(healthEntries.userId, userId),
+        eq(healthEntries.kind, kind),
+        eq(healthEntries.date, date),
+        eq(healthEntries.slot, slot),
+      ),
+    )
+    .get();
+  if (existing) {
+    const rows = d
+      .update(healthEntries)
+      .set({
+        systolic: values.systolic ?? existing.systolic,
+        diastolic: values.diastolic ?? existing.diastolic,
+        bpm: values.bpm ?? existing.bpm,
+        weightKg: values.weightKg ?? existing.weightKg,
+        recordedAt: now,
+        updatedAt: now,
+      })
+      .where(eq(healthEntries.id, existing.id))
+      .returning()
+      .all();
+    queueOp("health", "upsert", existing.id, rows[0]);
+    return rows[0];
+  }
+  const id = newId();
+  const row: HealthEntry = {
+    id,
+    userId,
+    kind,
+    date,
+    slot,
+    systolic: values.systolic ?? null,
+    diastolic: values.diastolic ?? null,
+    bpm: values.bpm ?? null,
+    weightKg: values.weightKg ?? null,
+    medId: null,
+    medName: null,
+    recordedAt: now,
+    createdAt: now,
+    updatedAt: now,
+  };
+  d.insert(healthEntries).values(row).run();
+  queueOp("health", "upsert", id, row);
+  return row;
+}
+
+/** Upsert the "dose taken" event for (date, slot, medId). */
+export function logDose(
+  userId: string,
+  medId: string,
+  medName: string,
+  slot: "morning" | "evening" | "bedtime",
+  date: string,
+): HealthEntry {
+  const d = getDb();
+  const now = nowIso();
+  const existing = d
+    .select()
+    .from(healthEntries)
+    .where(
+      and(
+        eq(healthEntries.userId, userId),
+        eq(healthEntries.kind, "med"),
+        eq(healthEntries.date, date),
+        eq(healthEntries.slot, slot),
+        eq(healthEntries.medId, medId),
+      ),
+    )
+    .get();
+  if (existing) {
+    const rows = d
+      .update(healthEntries)
+      .set({ medName, recordedAt: now, updatedAt: now })
+      .where(eq(healthEntries.id, existing.id))
+      .returning()
+      .all();
+    queueOp("health", "upsert", existing.id, rows[0]);
+    return rows[0];
+  }
+  const id = newId();
+  const row: HealthEntry = {
+    id,
+    userId,
+    kind: "med",
+    date,
+    slot,
+    systolic: null,
+    diastolic: null,
+    bpm: null,
+    weightKg: null,
+    medId,
+    medName,
+    recordedAt: now,
+    createdAt: now,
+    updatedAt: now,
+  };
+  d.insert(healthEntries).values(row).run();
+  queueOp("health", "upsert", id, row);
+  return row;
+}
+
+/** Delete a health entry by id (undo a dose / clear a vital). */
+export function deleteHealth(userId: string, id: string): void {
+  const d = getDb();
+  d.delete(healthEntries)
+    .where(and(eq(healthEntries.id, id), eq(healthEntries.userId, userId)))
+    .run();
+  queueOp("health", "delete", id);
 }
