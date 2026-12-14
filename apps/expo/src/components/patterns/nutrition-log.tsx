@@ -95,6 +95,7 @@ import Animated, {
   runOnJS,
   useAnimatedStyle,
   useSharedValue,
+  withRepeat,
   withSpring,
   withTiming,
   type WithSpringConfig,
@@ -209,6 +210,12 @@ export interface FoodLogEntry {
   time: string;
   /** the catalogue food when the title matches (tile + portion model) */
   catalog: CatalogFood | null;
+  /**
+   * Optimistic row (stage 0008): added this session, still awaiting the AI
+   * estimate. kcal/p/c/f are 0 placeholders — the row shows a spinner and
+   * "P – C – F –" until `onAdd` resolves. Never persisted.
+   */
+  pending?: boolean;
 }
 
 export interface DayData {
@@ -427,15 +434,27 @@ export type FoodUpdatePatch = {
 
 export type Actions = {
   /**
-   * Manual add: name + grams. The server AI estimates kcal + macros
-   * (async); reject on failure (the sheet stays open, error toast).
+   * Manual add: name + grams. The implementation performs the server AI
+   * estimate (async) and persists the entry when it resolves; reject on
+   * failure. The pattern calls this WITHOUT awaiting (stage 0008
+   * optimistic add): it renders a pending row (spinner + "P – C – F –")
+   * immediately, closes the sheet right away, then removes the pending
+   * row once the promise settles — success toast on resolve, error toast
+   * on reject.
    */
   onAdd?: (food: { title: string; grams: number }) => Promise<void>;
   /**
    * Edit: `title`/`grams` for every entry — portions are gone (round 3:
    * grams are the only quantity). Catalogue values re-derive from grams;
-   * non-catalogue re-estimates via AI when grams change. Async where a
-   * re-estimate is needed; reject on failure.
+   * non-catalogue values re-estimate via AI (a rename changes what the
+   * food is, so the stored values are stale). Async where a re-estimate is
+   * needed; reject on failure (WITHOUT persisting anything — the local DB
+   * keeps the last complete row until this resolves). The pattern calls
+   * this WITHOUT awaiting (stage 0008 optimistic edit): the row
+   * immediately shows the new title/grams + the kcal spinner, the form
+   * collapses right away, then the marker is removed once the promise
+   * settles — success toast on resolve, error toast on reject (the row
+   * rolls back to its last complete values).
    */
   onUpdate?: (entry: FoodLogEntry, patch: FoodUpdatePatch) => Promise<void>;
   /** Delete by entry id (sync). */
@@ -500,6 +519,25 @@ export default function NutritionLogPattern({
   // popup block — the form renders inside the row, with its own Delete
   // button). Only one row is expanded at a time.
   const [editingId, setEditingId] = useState<string | null>(null);
+  // stage 0008 (optimistic add): rows added this session that are still
+  // awaiting the AI estimate. Pure UI state — the local DB only ever
+  // receives COMPLETE rows (the screen's onAdd persists after the
+  // estimate resolves). A pending row is removed from this list when the
+  // promise settles (success → the real row arrives via the query
+  // refetch; failure → the row simply goes away + error toast).
+  const [pendingEntries, setPendingEntries] = useState<FoodLogEntry[]>([]);
+  const pendingSeq = React.useRef(0);
+  // stage 0008 (optimistic edit): rows whose values are being recomputed
+  // after an edit (a rename and/or a grams change). Pure UI state, same
+  // principle as pending adds — the local DB keeps the last COMPLETE row
+  // until the estimate resolves (the screen's onUpdate persists the
+  // complete row only after the estimate resolves; on a rejection it
+  // never writes, so clearing the marker rolls the row back to its last
+  // values). The marker holds the optimistic title/grams the row shows
+  // meanwhile.
+  const [recomputing, setRecomputing] = useState<
+    { id: string; title: string; grams: number | null }[]
+  >([]);
   const [addOpen, setAddOpen] = useState(false);
   // round 2.5: the window y of the keyboard top while the IME is open
   // (null when closed) — the add sheet grows to fill the space above it.
@@ -604,7 +642,46 @@ export default function NutritionLogPattern({
     };
   }, [scrollFieldIntoView]);
 
-  const day = days[selected];
+  // stage 0008: pending rows (awaiting the AI estimate) merge into TODAY's
+  // list only — they were just added. They contribute 0 kcal/macros until
+  // they resolve, so the day totals pick the values up via the query
+  // refetch once the real row lands.
+  const baseDay =
+    selected === data.todayIndex && pendingEntries.length > 0
+      ? {
+          ...days[selected],
+          entries: [...days[selected].entries, ...pendingEntries],
+        }
+      : days[selected];
+  // stage 0008 (optimistic edit): a row under recomputation displays the
+  // new title/grams IMMEDIATELY and switches to the pending rendering
+  // (spinner + "P – C – F –") until the estimate settles. Unlike pending
+  // adds it can live on ANY day (edits happen on past days too), so it is
+  // a transform of the selected day's entries rather than a merge. The
+  // values are zeroed while unknown — the row contributes 0 to the day
+  // totals, like a pending add.
+  const day =
+    recomputing.length > 0
+      ? {
+          ...baseDay,
+          entries: baseDay.entries.map((e) => {
+            const r = recomputing.find((x) => x.id === e.id);
+            return r
+              ? {
+                  ...e,
+                  title: r.title,
+                  grams: r.grams,
+                  catalog: matchCatalog(r.title),
+                  kcal: 0,
+                  p: 0,
+                  c: 0,
+                  f: 0,
+                  pending: true,
+                }
+              : e;
+          }),
+        }
+      : baseDay;
   const totals = dayTotals(day);
   const isToday = selected === data.todayIndex;
 
@@ -641,6 +718,22 @@ export default function NutritionLogPattern({
     [toastCard, pal, t],
   );
 
+  // stage 0008 (optimistic edit): fires when the recomputed values land
+  // (the row's promise resolved) — mirrors `addedToast`.
+  const updatedToast = useCallback(
+    (title: string) => (
+      <GToast style={toastCard}>
+        <GToastTitle style={{ color: pal.strong }}>
+          {t("food_toast_updated")}: {title}
+        </GToastTitle>
+        <GToastDescription style={{ color: pal.muted }}>
+          {hm(new Date())}
+        </GToastDescription>
+      </GToast>
+    ),
+    [toastCard, pal, t],
+  );
+
   // ── actions (route-provided, or SAMPLE-mode local fallback) ──
 
   const addLocal = useCallback(
@@ -662,10 +755,46 @@ export default function NutritionLogPattern({
   );
 
   const handleAdd = useCallback(
-    async (food: { title: string; grams: number }) => {
+    (food: { title: string; grams: number }) => {
       if (on.onAdd) {
-        await on.onAdd(food);
-        notify(addedToast(food.title));
+        // stage 0008 (optimistic add): the pending row (spinner + "P – C –
+        // F –") appears in the list IMMEDIATELY and the sheet closes
+        // without waiting for the AI estimate. onAdd resolves in the
+        // background (screen: estimate → persist → refetch); on settle the
+        // pending row is removed and the toast fires — success on resolve,
+        // error on reject.
+        const pendingEntry: FoodLogEntry = {
+          id: `pending-${(pendingSeq.current += 1)}`,
+          title: food.title,
+          kcal: 0,
+          p: 0,
+          c: 0,
+          f: 0,
+          grams: food.grams,
+          time: hm(new Date()),
+          catalog: matchCatalog(food.title),
+          pending: true,
+        };
+        setPendingEntries((prev) => [...prev, pendingEntry]);
+        on.onAdd(food)
+          .then(() => {
+            setPendingEntries((prev) =>
+              prev.filter((x) => x.id !== pendingEntry.id),
+            );
+            notify(addedToast(food.title));
+          })
+          .catch(() => {
+            setPendingEntries((prev) =>
+              prev.filter((x) => x.id !== pendingEntry.id),
+            );
+            notify(
+              <GToast style={toastCard}>
+                <GToastTitle style={{ color: pal.danger }}>
+                  {t("food_ai_failed")}
+                </GToastTitle>
+              </GToast>,
+            );
+          });
         return;
       }
       // sample mode: catalogue foods only
@@ -678,50 +807,85 @@ export default function NutritionLogPattern({
       addLocal(sEntry(f.id, hm(new Date()), k));
       notify(addedToast(f.name));
     },
-    [on, addLocal, notify, addedToast, t],
+    [on, addLocal, notify, addedToast, t, toastCard, pal],
   );
 
   const handleUpdate = useCallback(
-    async (entry: FoodLogEntry, patch: FoodUpdatePatch) => {
+    (entry: FoodLogEntry, patch: FoodUpdatePatch) => {
       if (on.onUpdate) {
-        await on.onUpdate(entry, patch);
-      } else {
-        // sample mode
+        // stage 0008 (optimistic edit): the row takes the new
+        // title/grams IMMEDIATELY and switches its values to the pending
+        // rendering (spinner + "P – C – F –"); the form collapses without
+        // waiting for anything. on.onUpdate settles in the background
+        // (screen: re-estimate when the values are unknown → persist the
+        // complete row → refetch); on settle the marker clears and the
+        // toast fires — success on resolve (the new values arrive via the
+        // query refetch), error on reject (the DB never received the
+        // incomplete change, so clearing the marker rolls the row back to
+        // its last complete values).
         const title = patch.title ?? entry.title;
-        const f = matchCatalog(title);
-        if (f) {
-          // round 3: catalogue entries edit grams only — values re-derive
-          // from the grams (canonical kcal model).
-          const g = patch.grams ?? entry.grams ?? f.grams;
-          const k = f.grams > 0 ? g / f.grams : 1;
-          const next = {
-            ...entry,
-            title,
-            kcal: Math.round(f.kcal * k),
-            p: +(f.p * k).toFixed(1),
-            c: +(f.c * k).toFixed(1),
-            f: +(f.f * k).toFixed(1),
-            grams: Math.round(g),
-          };
-          setDays((prev) =>
-            prev.map((d) => ({
-              ...d,
-              entries: d.entries.map((e) => (e.id === entry.id ? next : e)),
-            })),
-          );
-        } else if (patch.title !== undefined || patch.grams !== undefined) {
-          const next = {
-            ...entry,
-            title: patch.title ?? entry.title,
-            grams: patch.grams ?? entry.grams,
-          };
-          setDays((prev) =>
-            prev.map((d) => ({
-              ...d,
-              entries: d.entries.map((e) => (e.id === entry.id ? next : e)),
-            })),
-          );
-        }
+        const grams = patch.grams ?? entry.grams;
+        setRecomputing((prev) => [
+          ...prev.filter((x) => x.id !== entry.id),
+          { id: entry.id, title, grams },
+        ]);
+        setEditingId(null);
+        on.onUpdate(entry, patch)
+          .then(() => {
+            setRecomputing((prev) =>
+              prev.filter((x) => x.id !== entry.id),
+            );
+            notify(updatedToast(title));
+          })
+          .catch(() => {
+            setRecomputing((prev) =>
+              prev.filter((x) => x.id !== entry.id),
+            );
+            notify(
+              <GToast style={toastCard}>
+                <GToastTitle style={{ color: pal.danger }}>
+                  {t("food_ai_failed")}
+                </GToastTitle>
+              </GToast>,
+            );
+          });
+        return;
+      }
+      // sample mode: everything is local catalogue math — synchronous.
+      const title = patch.title ?? entry.title;
+      const f = matchCatalog(title);
+      if (f) {
+        // round 3: catalogue entries edit grams only — values re-derive
+        // from the grams (canonical kcal model).
+        const g = patch.grams ?? entry.grams ?? f.grams;
+        const k = f.grams > 0 ? g / f.grams : 1;
+        const next = {
+          ...entry,
+          title,
+          kcal: Math.round(f.kcal * k),
+          p: +(f.p * k).toFixed(1),
+          c: +(f.c * k).toFixed(1),
+          f: +(f.f * k).toFixed(1),
+          grams: Math.round(g),
+        };
+        setDays((prev) =>
+          prev.map((d) => ({
+            ...d,
+            entries: d.entries.map((e) => (e.id === entry.id ? next : e)),
+          })),
+        );
+      } else if (patch.title !== undefined || patch.grams !== undefined) {
+        const next = {
+          ...entry,
+          title: patch.title ?? entry.title,
+          grams: patch.grams ?? entry.grams,
+        };
+        setDays((prev) =>
+          prev.map((d) => ({
+            ...d,
+            entries: d.entries.map((e) => (e.id === entry.id ? next : e)),
+          })),
+        );
       }
       // collapse the inline editing (the row re-renders with the new values)
       setEditingId(null);
@@ -733,7 +897,7 @@ export default function NutritionLogPattern({
         </GToast>,
       );
     },
-    [on, notify, toastCard, pal, t],
+    [on, notify, toastCard, pal, t, updatedToast],
   );
 
   // pt 12/13: tap toggles inline editing for a row (opening one closes any
@@ -851,7 +1015,6 @@ export default function NutritionLogPattern({
               onEditingToggle={handleEditingToggle}
               onAdd={() => setAddOpen(true)}
               onUpdate={handleUpdate}
-              onError={notify}
               onFieldFocus={requestFieldVisible}
               onDelete={handleDelete}
             />
@@ -868,7 +1031,6 @@ export default function NutritionLogPattern({
         topInset={insets.top}
         onClose={() => setAddOpen(false)}
         onAdd={handleAdd}
-        onError={notify}
       />
     </View>
   );
@@ -1169,7 +1331,6 @@ function FoodSection({
   onEditingToggle,
   onAdd,
   onUpdate,
-  onError,
   onFieldFocus,
   onDelete,
 }: {
@@ -1181,8 +1342,10 @@ function FoodSection({
   editingId: string | null;
   onEditingToggle: (entry: FoodLogEntry) => void;
   onAdd: () => void;
-  onUpdate: (entry: FoodLogEntry, patch: FoodUpdatePatch) => Promise<void>;
-  onError: (node: React.ReactNode) => void;
+  // stage 0008 (optimistic edit): synchronous from the form's point of
+  // view — the row updates + collapses immediately, the re-estimate
+  // settles in the background (success/error toasts are screen-level).
+  onUpdate: (entry: FoodLogEntry, patch: FoodUpdatePatch) => void;
   /** a text field focused (its window `pageY` + height) — scroll it above the
       keyboard when the IME shows. */
   onFieldFocus: (pageY: number, height: number) => void;
@@ -1269,7 +1432,6 @@ function FoodSection({
               expanded={editingId === e.id}
               onExpandToggle={() => onEditingToggle(e)}
               onSave={(patch) => onUpdate(e, patch)}
-              onError={onError}
               onFieldFocus={onFieldFocus}
               onDelete={() => onDelete(e)}
               fmt={fmt}
@@ -1287,7 +1449,6 @@ function FoodRow({
   expanded,
   onExpandToggle,
   onSave,
-  onError,
   onFieldFocus,
   onDelete,
   fmt,
@@ -1297,8 +1458,7 @@ function FoodRow({
   /** inline-edit state — the row is expanded with its form (pt 12/13). */
   expanded: boolean;
   onExpandToggle: () => void;
-  onSave: (patch: FoodUpdatePatch) => Promise<void>;
-  onError: (node: React.ReactNode) => void;
+  onSave: (patch: FoodUpdatePatch) => void;
   onFieldFocus: (pageY: number, height: number) => void;
   onDelete: () => void;
   fmt: ReturnType<typeof useFmt>;
@@ -1360,8 +1520,14 @@ function FoodRow({
       <GButton
         size="icon"
         // tap opens inline editing (or closes it); delete lives in the form.
-        onPress={onExpandToggle}
-        accessibilityLabel={`${entry.title}, ${entry.time}, ${entry.kcal} ${t("kcal")}`}
+        // stage 0008: pending rows have no values yet — the tap is a no-op
+        // (there is nothing to edit or delete).
+        onPress={entry.pending ? () => {} : onExpandToggle}
+        accessibilityLabel={
+          entry.pending
+            ? `${entry.title}, ${entry.time}, ${t("food_ai_estimating")}`
+            : `${entry.title}, ${entry.time}, ${entry.kcal} ${t("kcal")}`
+        }
         accessibilityState={{ expanded }}
         className="h-[56px] w-full px-3"
         style={{ backgroundColor: "transparent" }}
@@ -1394,7 +1560,6 @@ function FoodRow({
               pal={pal}
               onSave={onSave}
               onDelete={onDelete}
-              onError={onError}
               onFieldFocus={onFieldFocus}
               onCancel={onExpandToggle}
             />
@@ -1425,6 +1590,9 @@ function RowHeader({
   fmt: ReturnType<typeof useFmt>;
 }) {
   const { t } = useLocale();
+  // stage 0008: an optimistic row awaiting the AI estimate — the kcal slot
+  // shows a spinner and the macro sub-line shows dashes ("P – C – F –").
+  const pending = entry.pending === true;
   return (
     <View className="flex-row items-center w-full">
       {/* time replaces the food tile: fixed-width column, brand lime */}
@@ -1456,15 +1624,15 @@ function RowHeader({
               fontWeight: "600",
             }}
           >
-            P {fmt.num1(entry.p)}
+            {pending ? "P –" : `P ${fmt.num1(entry.p)}`}
           </RNText>
           <RNText
             style={{ color: pal.carbs, fontSize: 11.5, fontWeight: "600" }}
           >
-            C {fmt.num1(entry.c)}
+            {pending ? "C –" : `C ${fmt.num1(entry.c)}`}
           </RNText>
           <RNText style={{ color: pal.fat, fontSize: 11.5, fontWeight: "600" }}>
-            F {fmt.num1(entry.f)}
+            {pending ? "F –" : `F ${fmt.num1(entry.f)}`}
           </RNText>
         </View>
       </View>
@@ -1481,22 +1649,63 @@ function RowHeader({
       >
         {portion || "–"}
       </RNText>
-      <RNText
-        style={{
-          color: pal.strong,
-          fontSize: 14,
-          fontWeight: "700",
-          marginLeft: 8,
-        }}
-      >
-        {fmt.num(entry.kcal)}
+      {pending ? (
+        <EstimatingSpinner pal={pal} />
+      ) : (
         <RNText
-          style={{ color: pal.muted, fontSize: 11, fontWeight: "500" }}
-        >{" "}
-          {t("kcal")}
+          style={{
+            color: pal.strong,
+            fontSize: 14,
+            fontWeight: "700",
+            marginLeft: 8,
+          }}
+        >
+          {fmt.num(entry.kcal)}
+          <RNText
+            style={{ color: pal.muted, fontSize: 11, fontWeight: "500" }}
+          >{" "}
+            {t("kcal")}
+          </RNText>
         </RNText>
-      </RNText>
+      )}
     </View>
+  );
+}
+
+/**
+ * stage 0008: the "estimating" spinner on an optimistic row — replaces the
+ * kcal value until the AI estimate lands. The same Reanimated ring idiom
+ * as the auth-pattern spinners (sign-in / sign-up / forgot-password),
+ * sized down for the row: muted base ring + brand arc.
+ */
+function EstimatingSpinner({ pal }: { pal: Palette }) {
+  const { t } = useLocale();
+  const r = useSharedValue(0);
+  useEffect(() => {
+    r.value = withRepeat(
+      withTiming(360, { duration: 800, easing: Easing.linear }),
+      -1,
+    );
+  }, [r]);
+  const style = useAnimatedStyle(() => ({
+    transform: [{ rotate: `${r.value}deg` }],
+  }));
+  return (
+    <Animated.View
+      accessibilityLabel={t("food_ai_estimating")}
+      style={[
+        {
+          width: 14,
+          height: 14,
+          borderRadius: 7,
+          borderWidth: 2,
+          borderColor: pal.muted,
+          borderTopColor: pal.brand,
+          marginLeft: 8,
+        },
+        style,
+      ]}
+    />
   );
 }
 
@@ -1515,16 +1724,17 @@ function FoodRowEditForm({
   pal,
   onSave,
   onDelete,
-  onError,
   onFieldFocus,
   onCancel,
 }: {
   entry: FoodLogEntry;
   pal: Palette;
-  onSave: (patch: FoodUpdatePatch) => Promise<void>;
+  // stage 0008 (optimistic edit): synchronous — the pattern applies the
+  // patch to the row (new title/grams + the kcal spinner) and collapses
+  // the form immediately; the re-estimate settles in the background.
+  onSave: (patch: FoodUpdatePatch) => void;
   /** the page's per-id delete — the in-form Delete button (pt 12). */
   onDelete: () => void;
-  onError: (node: React.ReactNode) => void;
   onFieldFocus: (pageY: number, height: number) => void;
   onCancel: () => void;
 }) {
@@ -1565,7 +1775,14 @@ function FoodRowEditForm({
         ? String(food.grams)
         : "",
   );
-  const [busy, setBusy] = useState(false);
+
+  // Double-submit guard (stage 0008, same as AddFoodSheet): state updates
+  // are async, so a second tap landing before the re-render would pass
+  // `noChange` again and submit twice (two re-estimates, two DB writes).
+  // The ref is checked + set SYNCHRONOUSLY inside save. The form mounts
+  // fresh on every expansion, so the ref starts false — no reset needed
+  // (unlike the sheet, which stays mounted across sessions).
+  const submittedRef = React.useRef(false);
 
   // the form's footer (the scroll target above the keyboard — the whole
   // form, not just the focused field; round-2 fix).
@@ -1592,28 +1809,20 @@ function FoodRowEditForm({
     ? Math.round((matched.kcal / matched.grams) * 100)
     : null;
 
-  const save = async () => {
-    if (busy) return;
-    setBusy(true);
-    try {
-      // one path for every entry: grams (an empty field keeps the stored
-      // value). Catalogue values re-derive from grams; non-catalogue
-      // re-estimates via AI when the grams actually change.
-      const g = gramsNum ?? entry.grams;
-      if (g == null) return;
-      await onSave({ title: title.trim() || entry.title, grams: g });
-    } catch {
-      // re-estimate failed (offline / server): keep the form, error toast.
-      onError(
-        <GToast style={toastStyle(pal)}>
-          <GToastTitle style={{ color: pal.danger }}>
-            {t("food_ai_failed")}
-          </GToastTitle>
-        </GToast>,
-      );
-    } finally {
-      setBusy(false);
-    }
+  // stage 0008 (optimistic edit): SYNCHRONOUS — hand the patch to the
+  // pattern, which updates the row immediately (new title/grams + the
+  // kcal spinner) and collapses the form without waiting for anything.
+  // The re-estimate (when the values are unknown) settles in the
+  // background; its success/error toasts are screen-level, so the form
+  // has no busy state and no error path anymore ("Рассчитываем…" moved to
+  // the row itself via the pending rendering).
+  const save = () => {
+    if (noChange || submittedRef.current) return;
+    submittedRef.current = true;
+    onSave({
+      title: title.trim() || entry.title,
+      grams: gramsNum ?? entry.grams,
+    });
   };
 
   const inputStyle = {
@@ -1663,18 +1872,6 @@ function FoodRowEditForm({
           {per100} {t("food_per100g")}
         </RNText>
       )}
-      {busy && gramsChanged && !matched && (
-        <RNText
-          style={{
-            color: pal.muted,
-            fontSize: 12,
-            marginTop: 6,
-            textAlign: "center",
-          }}
-        >
-          {t("food_ai_estimating")}
-        </RNText>
-      )}
 
       {confirmingDelete ? (
         // armed by the small Delete icon: "Отмена" drops back to the normal
@@ -1694,7 +1891,6 @@ function FoodRowEditForm({
           <GButton
             size="lg"
             onPress={onDelete}
-            disabled={busy}
             accessibilityLabel={`${t("food_delete_confirm")} ${entry.title}`}
             className="flex-[2]"
             style={{ backgroundColor: pal.danger }}
@@ -1724,7 +1920,7 @@ function FoodRowEditForm({
           <GButton
             size="lg"
             onPress={save}
-            disabled={busy || noChange}
+            disabled={noChange}
             accessibilityLabel={t("food_save")}
             className="flex-1"
             style={{ backgroundColor: pal.brand }}
@@ -1742,7 +1938,6 @@ function FoodRowEditForm({
           <GButton
             size="icon"
             onPress={() => setConfirmingDelete(true)}
-            disabled={busy}
             accessibilityLabel={`${t("delete")} ${entry.title}`}
             className="h-11 w-11 shrink-0 rounded-xl"
             style={{ backgroundColor: pal.danger }}
@@ -1923,7 +2118,6 @@ function AddFoodSheet({
   topInset,
   onClose,
   onAdd,
-  onError,
 }: {
   open: boolean;
   remaining: number;
@@ -1945,27 +2139,44 @@ function AddFoodSheet({
    */
   topInset: number;
   onClose: () => void;
-  onAdd: (food: { title: string; grams: number }) => Promise<void>;
-  onError: (node: React.ReactNode) => void;
+  /**
+   * stage 0008: called WITHOUT awaiting — the screen renders the
+   * optimistic pending row immediately; the sheet closes right away and
+   * the AI estimate settles in the background (success/error toasts are
+   * fired by the screen, not the sheet).
+   */
+  onAdd: (food: { title: string; grams: number }) => void;
 }) {
   const { t } = useLocale();
   const fmt = useFmt();
   const [query, setQuery] = useState("");
   const [grams, setGrams] = useState("");
-  const [busy, setBusy] = useState(false);
+
+  // Double-submit guard (stage 0008 device pass): state updates are async,
+  // so a second tap landing before the re-render would pass `canSubmit`
+  // again and submit twice (two pending rows, two AI calls). The ref is
+  // checked + set SYNCHRONOUSLY inside submit, so same-frame double-taps
+  // are caught. Reset when a new session opens (effect below).
+  const submittedRef = React.useRef(false);
 
   // Reset the form when a new session opens (the sheet stays mounted across
   // close animations, so `open` is the session boundary). Adjusting state
   // during render — not an effect — keeps it out of the commit phase.
+  // (stage 0008 removed the `busy` state — submit is synchronous, the AI
+  // wait moved to the pending row in the list.)
   const [prevOpen, setPrevOpen] = useState(open);
   if (open !== prevOpen) {
     setPrevOpen(open);
     if (open) {
       setQuery("");
       setGrams("");
-      setBusy(false);
     }
   }
+  // Refs must not be touched during render (eslint), so the guard reset
+  // lives in an effect — it runs well before any tap could land.
+  React.useEffect(() => {
+    if (open) submittedRef.current = false;
+  }, [open]);
 
   // Most-recently logged first (across the week), deduped by title; falls
   // back to the catalogue defaults when nothing is logged yet.
@@ -2002,26 +2213,19 @@ function AddFoodSheet({
   const canSubmit =
     query.trim().length > 0 && Number.isFinite(gramsNum) && gramsNum > 0;
 
-  const submit = async () => {
-    if (!canSubmit || busy) return;
-    setBusy(true);
-    try {
-      await onAdd({ title: query.trim(), grams: gramsNum });
-      setQuery("");
-      setGrams("");
-      onClose();
-    } catch {
-      // AI failure (offline / server): keep the form, error toast.
-      onError(
-        <GToast style={toastStyle(pal)}>
-          <GToastTitle style={{ color: pal.danger }}>
-            {t("food_ai_failed")}
-          </GToastTitle>
-        </GToast>,
-      );
-    } finally {
-      setBusy(false);
-    }
+  // stage 0008: submit is SYNCHRONOUS — the screen renders the optimistic
+  // pending row (spinner + "P – C – F –") immediately and the sheet closes
+  // without waiting for the AI estimate; onAdd's promise settles in the
+  // background. So there is no busy state here, and the sheet no longer
+  // shows the failure toast itself — failures surface on the screen (the
+  // pending row goes away + the screen-level error toast).
+  const submit = () => {
+    if (!canSubmit || submittedRef.current) return;
+    submittedRef.current = true;
+    onAdd({ title: query.trim(), grams: gramsNum });
+    setQuery("");
+    setGrams("");
+    onClose();
   };
 
   const inputStyle = {
@@ -2121,7 +2325,7 @@ function AddFoodSheet({
               <GButton
                 size="lg"
                 onPress={submit}
-                disabled={!canSubmit || busy}
+                disabled={!canSubmit}
                 accessibilityLabel={t("food_add_food")}
                 // h-10 = the GInput's height (the lg variant is h-11): the
                 // button and the grams input are the same height; w-fit —
@@ -2141,7 +2345,7 @@ function AddFoodSheet({
                     fontWeight: "800",
                   }}
                 >
-                  {busy ? t("food_ai_estimating") : t("add")}
+                  {t("add")}
                 </GButtonText>
               </GButton>
             </View>
@@ -2238,10 +2442,6 @@ function AddFoodSheet({
       ) : null}
     </Sheet>
   );
-}
-
-function toastStyle(pal: Palette) {
-  return { backgroundColor: pal.card, borderColor: pal.hairline, borderWidth: 1 };
 }
 
 function Eyebrow({ text, pal }: { text: string; pal: Palette }) {

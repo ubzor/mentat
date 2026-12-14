@@ -124,17 +124,32 @@ export const FoodEstimate = z.object({
 
 export type FoodEstimate = z.infer<typeof FoodEstimate>;
 
-const ESTIMATE_RU = `Оцени пищевую ценность продукта.
-Даны: название еды и количество в граммах.
-Верни для ЭТОГО количества: kcal — килокалории (целое число), protein/fat/carbs — белки/жиры/углеводы в граммах (округлить до 0.1).
-Числа — реалистичные, как в таблицах химического состава пищевых продуктов.
-Если название неочевидно (блюдо из нескольких ингредиентов) — оцени разумно по составу.`;
+/**
+ * The estimate prompt is step-by-step on purpose: asking a small model for
+ * kcal + macros of a multi-ingredient dish in one shot makes it invent
+ * unrealistically high fat values (e.g. a 40 g pâté sandwich came back as
+ * 131 kcal with 10.5 g fat). Decomposing into ingredients with per-100 g
+ * table values, summing, and checking via the Atwater equation keeps the
+ * numbers on the order of standard food composition tables.
+ */
+const ESTIMATE_RU = `Оцени пищевую ценность порции по шагам.
+Шаг 1. Разложи блюдо на ингредиенты и назначь каждому примерный вес в граммах так, чтобы сумма весов равнялась указанному количеству порции.
+Шаг 2. Для каждого ингредиента возьми калорийность и белки/жиры/углеводы на 100 г из стандартных таблиц химического состава продуктов. Примеры ориентиров (ккал на 100 г; белки/жиры/углеводы в г на 100 г): хлеб пшеничный — 265; 9/3/50. Хлеб ржаной — 215; 7/1/41. Батон — 290; 9/3/56. Паштет печёночный — 220; 10/20/1. Куриная печень — 150; 17/8/0.
+Шаг 3. Пересчитай значения каждого ингредиента на его фактический вес в порции и просуммируй.
+Шаг 4. Проверка: kcal = 4*белки + 9*жиры + 4*углеводы.
+Верни только итог для ВСЕЙ порции: kcal — килокалории (целое число), protein/fat/carbs — белки/жиры/углеводы в граммах (округлить до 0.1).`;
 
-const ESTIMATE_EN = `Estimate the nutritional value of a food item.
-Given: the food name and the amount in grams.
-Return for THIS amount: kcal — kilocalories (whole number), protein/fat/carbs — grams (round to 0.1).
-Numbers should be realistic, as in standard food composition tables.
-If the name is a dish with several ingredients, estimate reasonably from its composition.`;
+const ESTIMATE_EN = `Estimate the nutritional value of a portion step by step.
+Step 1. Break the dish into ingredients and assign each an approximate weight in grams so the weights sum to the given portion amount.
+Step 2. For each ingredient take the kcal and protein/fat/carbs per 100 g from standard food composition tables. Reference points (kcal per 100 g; protein/fat/carbs in g per 100 g): white bread — 265; 9/3/50. Rye bread — 215; 7/1/41. Baguette — 290; 9/3/56. Liver pâté — 220; 10/20/1. Chicken liver — 150; 17/8/0.
+Step 3. Scale each ingredient's values to its actual weight in the portion and sum them up.
+Step 4. Check: kcal = 4*protein + 9*fat + 4*carbs.
+Return only the total for the WHOLE portion: kcal — kilocalories (whole number), protein/fat/carbs — grams (round to 0.1).`;
+
+/** Atwater equation: kcal from macro grams. */
+function atwaterKcal(p: number, f: number, c: number): number {
+  return 4 * p + 9 * f + 4 * c;
+}
 
 export async function estimateFoodValues(
   title: string,
@@ -155,6 +170,17 @@ export async function estimateFoodValues(
     output: Output.object({ schema: FoodEstimate }),
     prompt,
   });
+
+  // Guard against model noise: when the returned kcal contradicts the model's
+  // own macros (deviation beyond max(5 kcal, 5%)), trust the macro-derived value.
+  const macroKcal = atwaterKcal(output.protein, output.fat, output.carbs);
+  if (
+    macroKcal > 0 &&
+    output.kcal > 0 &&
+    Math.abs(output.kcal - macroKcal) > Math.max(5, 0.05 * macroKcal)
+  ) {
+    output.kcal = Math.round(macroKcal);
+  }
   return output;
 }
 
