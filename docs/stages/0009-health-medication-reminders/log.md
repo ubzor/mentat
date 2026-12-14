@@ -126,3 +126,117 @@
   `translations.ts` (ru + en). `tsc --noEmit` clean, `npx eslint src`
   clean (`npx expo lint` prints a Node-version warning on this box but
   exits 0).
+
+## Device pass (2026-12-14, Galaxy A56 `R5GL33BX2PZ`)
+
+Per user request the full matrix **ru/en × dark/light** was run on the
+device after the JS-level verification (stage-0007 addendum
+conventions).
+
+- **Build/install:** `EXPO_PUBLIC_SERVER_URL=http://10.93.0.89:3000
+  ./gradlew assembleRelease -PreactNativeArchitectures=arm64-v8a`
+  (3m27s first run after the disk cleared; 1m33s for the
+  two-fix rebuild — JS-only changes stay incremental), `adb install
+  -r app-release.apk`.
+  - The `/home` disk had been 100 % full (1 MB free), which is what
+    killed the first attempt ("No space left on device"); the user
+    freed it to 84 % (16 GB) before the pass. `GRADLE_USER_HOME`
+    stayed at the OPS.md value (`/var/tmp/gradle-home`).
+  - **Session survived the reinstall this time** (secure-storage
+    token persistence) — no re-login needed; the app went straight to
+    the user's real account with live backend data.
+- **Pre-pass backend incident:** the app's food-estimate failed with
+  "не удалось рассчитать значение, проверьте сеть" — the backend log
+  showed `POST /api/ai/food-estimate 502 in ~6s`. Root cause: the AI
+  host `ai2.tfl.su` returned 502 on **every** path (upstream vLLM
+  down). The sibling host `ai.tfl.su` (same IP 94.232.64.226) served
+  the live model list with the existing `AI_API_KEY` →
+  `qwen3.8-27b` (the only model there; `qwen4-35b-a3b` gone). Fixed
+  `apps/next/.env.local` (`AI_BASE_URL=https://ai.tfl.su/v1`,
+  `AI_MODEL=qwen3.8-27b`); Next dev auto-reloaded; end-to-end
+  `food-estimate` then returned values (7.5s). `docs/OPS.md` updated.
+- **Original user settings before touching anything:** `Язык =
+  Русский`, `Тема = Тёмная`. Restored at the end; app force-stopped
+  afterwards so the local mark-as-taken state resets to the sample
+  default.
+- **ru + dark (first pass):** full a11y + pixel capture of all
+  regions. Palette probes vs appendix A — all exact or exact-blend:
+  page `#0A0B0E`, row `#191C23`, next-dose card `#22262F` (the
+  greenish halo above its top edge = the emerald shadow by design),
+  Refills card `#22262F`, banner button `#FCA5A5` + banner bg
+  `#2D2023` (= `rgba(252,165,165,0.14)` over page), Taken `#10B981`,
+  Snooze `#15171D`, section chip `#0B2721` (exact 0.16 blend), hero
+  bar zone: today `#34D399`, full bar `#D1D1D2` (= 0.78 white over
+  the 0.14 track over page — exact chain), This-week card `#191C23`,
+  fill `#434957`, track `#262A32`, M-bar `#1B725A` (= emerald 0.5
+  over track), today bar `#10B981`. Copy + sample data all match
+  (including «Пропущено сегодня» + «Нет в наличии» on the skipped
+  row, «С едой» row notes vs «Принимать с едой» card chip,
+  «5 закончатся в течение 3 недель», «2 принято и 1 пропущено
+  сегодня», week letters С Ч П С В П В).
+- **Two deviations found on device (fixed + rebuilt + re-verified):**
+  1. ru eyebrow "ВТОРНИК, 17 НОЯБРЬ" — `toLocaleDateString("ru-RU",
+     { month: "long" })` alone gives the **nominative** "ноябрь";
+     ICU emits the genitive "ноября" only in a combined
+     `{ day: "numeric", month: "long" }` call. (Node + Android ICU
+     both reproduce it.) Fix in `useMedFmt().eyebrowDate`.
+  2. "4 приёма осталось." vs the reference "3 doses left." — the
+     count must exclude the skipped/out-of-stock dose. Fix in
+     `HeroCard`: `left = total − taken − skipped` (6−2−1=3; after
+     taking Atorvastatin: 6−3−1=2 = reference's "2 doses left.").
+- **Interactions (device):** plus circle on Atorvastatin → row taken
+  («Принято 6:30 PM», emerald check, a11y label switches to
+  «Atorvastatin, принято. Удерживайте, чтобы изменить»), ring
+  33→50, «2 из 6 принято»→«3 из 6 принято»,
+  «3 приёма осталось.»→«2 приёма осталось.», Вечер 0/3→1/3,
+  next-dose card Atorvastatin→Omega 3 («ЧЕРЕЗ 6 Ч»,
+  «1000 mg · 1 капсула · 7:00 PM»), This-week subtext
+  «2 принято…»→«3 принято и 1 пропущено сегодня», **hint line
+  drops**. Tapping the taken check reverts all of it (hint returns).
+  Stubs: bell / «Отложить на 30 минут» / «Заказать» (banner) →
+  «Ментат / Скоро будет» alert ✓ (Order all / Reorder / dots share
+  the same `soon()` fallback in code).
+- **ru + light:** Settings → Тема → «Светлая». Page `#F4F6F8`,
+  cards/rows white, banner bg blend `#F2E6E8` + button `#DC2626`,
+  next-dose card white, Taken `#10B981` (same in both themes),
+  Snooze `#F0F2F5`, section chip `#DDF0EC` (≈0.1 emerald over page),
+  week bars today `#10B981` / full `#3C3F44` (dark fill over white —
+  exact), **hero green zone stays dark emerald** (measured
+  `#043928`/`#156A4E`/`#15513D` gradient+glow samples) — the key
+  both-themes decision confirmed on device. Light med text colours
+  exact: sky `#0A77A8`, red `#AC3131`, violet `#6442B1`, orange
+  `#B35310` (time-chip glyphs); status text in the expected
+  emerald/red families (glyph-edge pixels). This-week card: white bg,
+  fill `#BDC4CE`, track `#E4E8EC`, today `#10B981` — exact.
+- **en + light / en + dark:** Settings → «Язык» row tap toggles
+  ru↔en (two supported languages). Copy verified verbatim vs the
+  reference a11y snapshot: "TUESDAY, NOVEMBER 17", "Medications",
+  "TODAY'S DOSES", "3 of 6 taken", "2 doses left.", "24-day streak",
+  "Out of stock · 0 doses left", "Last filled Aug 4 · Bellmore
+  Pharmacy", "Order now" + a11y "Order a refill of Salbutamol",
+  "NEXT IN 6H", "Take with food", "Snooze 30 min" + a11y
+  "Snooze until later", "Taken" + a11y "Mark as taken",
+  "1 tablet · 50 mcg", row note "With food" (12.5/600 faint) vs the
+  card chip "Take with food" — the reference's two-copy convention
+  (verified on device), "Refill tomorrow" /
+  "Refill in N days", "Reorder" + a11y "Reorder {name}",
+  "5 run low within 3 weeks", "Order all", "This week",
+  "3 taken and 1 skipped today", "77%", "On track for 25 days…"
+  caption. en + dark palette re-probed exact (same values as ru +
+  dark).
+- **Gotchas hit on device:**
+  - A tap issued while a swipe-inertia scroll is still settling can
+    land on the wrong element (first mark-as-taken attempt produced
+    the "coming soon" alert; re-tap after settle worked). Same
+    class of gotcha as the stage-0007 alert-dismiss-animation one.
+  - Scrolling to the absolute bottom and swiping further can drop
+    onto a neighbouring tab screen (observed once: landed on the
+    Food tab); a re-tap on the Health tab restores it.
+  - uiautomator dumps right after a bottom-tab switch can list the
+    *previous* screen — the screenshot + re-dump proves actual state
+    (stage-0007 gotcha, still true).
+- **Second build with the two fixes:** typecheck clean, lint 0
+  problems; rebuilt the arm64 release APK (1m33s incremental),
+  reinstalled, re-verified ru eyebrow "ВТОРНИК, 17 НОЯБРЯ" +
+  "3 приёма осталось." on device; re-ran the mark-as-taken cycle to
+  confirm "2 приёма осталось." in the taken state.

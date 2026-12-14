@@ -452,10 +452,13 @@ function useMedFmt() {
     const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
     return {
       /** "Tuesday, November 17" / "Вторник, 17 ноября" (title case;
-          uppercased by CSS like the reference) */
+          uppercased by CSS like the reference). ru: day+month in ONE
+          toLocaleDateString call so ICU emits the genitive month
+          ("17 ноября"); a standalone { month: "long" } would give the
+          nominative "ноябрь" ("17 ноября" → wrong). */
       eyebrowDate:
         tag === "ru-RU"
-          ? `${cap(d.toLocaleDateString(tag, { weekday: "long" }))}, ${d.getDate()} ${d.toLocaleDateString(tag, { month: "long" })}`
+          ? `${cap(d.toLocaleDateString(tag, { weekday: "long" }))}, ${d.toLocaleDateString(tag, { day: "numeric", month: "long" })}`
           : `${cap(d.toLocaleDateString(tag, { weekday: "long" }))}, ${d.toLocaleDateString(tag, { month: "long" })} ${d.getDate()}`,
       /** chart day letter (W/T/F/S/M…) for the bar i of 7, today last */
       dayLetter: (i: number) => {
@@ -637,16 +640,21 @@ function HeroCard({
   pal,
   taken,
   total,
+  skipped,
 }: {
   pal: Palette;
   taken: number;
   total: number;
+  skipped: number;
 }) {
   const { t } = useLocale();
   const plural = usePlural();
   const fmt = useMedFmt();
   const pct = total > 0 ? taken / total : 0;
-  const left = total - taken;
+  // "N doses left." counts PENDING doses only — a skipped/out-of-stock
+  // dose is not coming today (reference: 2 of 6 taken, 1 skipped →
+  // "3 doses left.").
+  const left = total - taken - skipped;
   const dosesLeftText = `${left} ${plural(
     left,
     t("med_dose_left_one"),
@@ -2239,7 +2247,7 @@ export default function MedicationRemindersPattern({
         </View>
 
         {/* hero: today's doses */}
-        <HeroCard pal={pal} taken={takenCount} total={total} />
+        <HeroCard pal={pal} taken={takenCount} total={total} skipped={skippedCount} />
 
         {/* out-of-stock banner */}
         <View style={{ marginTop: 12 }}>

@@ -81,8 +81,8 @@ Same method as stages 0004/0005/0007.
 - [x] Health tab renders the Medication-reminders pattern (dark + light,
       ru + en) instead of Fitness-today; header, hero card, banner,
       next-dose card, 3 sections / 6 med rows, Refills, This-week all
-      present. (Verified via typecheck + full bundle export; on-device
-      visual pass skipped — explicitly out of scope this stage.)
+      present. (Device-passed 2026-12-14, all four ru/en × dark/light
+      cells — see `log.md` "Device pass" and `summary.md`.)
 - [x] Mark-as-taken works like the reference: tapping the plus circle on a
       pending row switches it to taken (emerald check, muted name,
       "Taken <time>"), the ring goes 33%→50%, "2 of 6"→"3 of 6",
@@ -157,7 +157,9 @@ form) + h1 "Medications" 34/800 ls −1 strong. Right — bell button 44×44 r 2
   `0.5` (partial), today `#34D399` dark / `#10B981` light; label 10.5/800
   ls 0.6 `rgba(255,255,255,0.55)` dark / `rgba(13,15,20,0.55)` light
   (today emerald). Sample heights (of 40): W 40, T 33, F 40, S 40,
-  S 33, M 27, T(today) 13. Week = Mon 11 – Tue 17 Nov 2026, today last.
+  S 33, M 27, T(today) 13. Week = rolling 7 days ending today,
+  Wed 11 – Tue 17 Nov 2026 (en letters W T F S S M T; ru first letters
+  С Ч П С В П В = Ср Чт Пт Сб Вс Пн Вт), today last.
 
 **Out-of-stock banner** (y 370, 354×88, r 20, p `14 14 14 16`): dark bg
 `rgba(252,165,165,0.14)` + 1px `rgba(252,165,165,0.26)` border; light bg
@@ -298,8 +300,8 @@ emerald + "On track for 25 days. Best run this month was 31 days."
 - Light-theme med text colours (time chips etc.): amber `#B07208`,
   sky `#0A77A8`, teal `#0E8478`, red `#AC3131`, violet `#6442B1`,
   orange `#B35310`.
-- Hero week bars (Mon 11 → Tue 17 Nov): [100, 82.5, 100, 100, 82.5,
-  67.5, 32.5]%.
+- Hero week bars (Wed 11 → Tue 17 Nov, rolling 7 days ending today):
+  [100, 82.5, 100, 100, 82.5, 67.5, 32.5]%.
 - Streak: 24 days. Bellmore Pharmacy, 4th St.
 - Refills (5): Salbutamol 100 mcg — fill by Nov 17, 0 of 1, out of
   stock · order now, last filled Aug 4; Atorvastatin 20 mg — Nov 18,

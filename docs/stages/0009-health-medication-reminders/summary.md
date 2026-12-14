@@ -98,11 +98,55 @@ panel, pulsing beacons).
   prints a Node-version warning on this box but exits 0.)
 - `npx expo export --platform android` — full bundle smoke test passed
   (10 MB Hermes bundle with the new screen).
-- **Device pass NOT run this stage** (explicitly out of scope per
-  `task.md`; additionally the box's `/home` filesystem filled up to
-  100 % — 1 MB free — which broke the Gradle release build with
-  "No space left on device"). The stage-0007 device pass remains the
-  precedent if the user wants one on this screen.
+- **Device pass run 2026-12-14 on the Galaxy A56** (ru/en × dark/light,
+  full matrix — see `log.md` for the procedure):
+  - **ru + dark:** every palette value probed against the appendix —
+    page `#0A0B0E`, rows `#191C23`, next-dose card `#22262F`, Refills
+    `#22262F`, banner `#FCA5A5` button + `rgba(252,165,165,0.14)` bg
+    blend, Taken button `#10B981`, Snooze `#15171D`, section-chip blend
+    `#0B2721` (exact), week bars `#34D399` today / `#D1D1D2` full
+    (exact over-track blend), hero dark-emerald gradient zone,
+    This-week card `#191C23` + fill `#434957` + today `#10B981` +
+    track `#262A32` + M-bar emerald-50% blend `#1B725A` — all exact or
+    exact-blend. All ru copy + sample data match the reference.
+  - **ru + light:** page `#F4F6F8`, white cards/rows, "Order now"
+    `#DC2626`, banner bg blend `#F2E6E8`, Snooze `#F0F2F5`, week bars
+    `#10B981` today / `#3C3F44` full, **hero stays dark emerald in
+    light theme** (device pixels match the reference decision),
+    light-theme med text colours exact (`#0A77A8` sky, `#AC3131` red,
+    `#6442B1` violet, `#B35310` orange), This-week fill `#BDC4CE` /
+    track `#E4E8EC` / today `#10B981` exact.
+  - **en + light / en + dark:** copy verified verbatim against the
+    reference a11y snapshot ("TUESDAY, NOVEMBER 17", "3 of 6 taken",
+    "2 doses left.", "Out of stock · 0 doses left", "Last filled
+    Aug 4 · Bellmore Pharmacy", "NEXT IN 6H", "Take with food",
+    "Snooze 30 min" + a11y "Snooze until later", "Order now" + a11y
+    "Order a refill of Salbutamol", "Refill in N days",
+    "3 taken and 1 skipped today"); dark palette re-probed exact.
+  - **Interactions:** mark-as-taken (plus circle) → row taken
+    ("Принято 6:30 PM"), ring 33%→50%, "2 of 6"→"3 of 6",
+    "3 doses left."→"2 doses left.", Evening 0/3→1/3, next-dose card
+    advances Atorvastatin→Omega 3 ("NEXT IN 6H", "7:00 PM"),
+    This-week subtext "2 taken…"→"3 taken…", hint line drops;
+    tapping the taken check reverts everything (hint returns).
+    Stubs verified on device: bell, "Snooze 30 min", "Order now" →
+    "Ментат / Скоро будет" alert (Order all / Reorder / dots share
+    the same `soon()` path in code).
+  - **Two deviations found on device and fixed** (rebuilt +
+    re-verified):
+    1. ru eyebrow rendered "ВТОРНИК, 17 НОЯБРЬ" — a standalone
+       `toLocaleDateString("ru-RU", { month: "long" })` returns the
+       nominative "ноябрь"; the genitive "ноября" is only produced
+       when day+month are formatted in one call. Fix: ru eyebrow now
+       uses `{ day: "numeric", month: "long" }` → "Вторник, 17
+       ноября".
+    2. Hero showed "4 приёма осталось." vs the reference's "3 doses
+       left." — the "left" count must exclude the skipped
+       out-of-stock dose (6 − 2 taken − 1 skipped = 3). Fix:
+       `left = total − taken − skipped`.
+  - Settings restored to the user's original state afterwards
+    (Язык = Русский, Тема = Тёмная); app force-stopped so the local
+    mark-as-taken state resets to the sample default.
 
 ## 3. Gotchas worth remembering
 
@@ -146,7 +190,10 @@ panel, pulsing beacons).
   replaced it on the Health tab). Keep or remove at the user's
   discretion; its `fit_*` i18n keys are still in `translations.ts`.
 - **Web service** untouched by design (mobile-only pattern stage).
-- **Optional device pass** if desired: build + install per
-  `docs/OPS.md` (needs free space on `/home` for the Gradle cache — it
-  is currently 100 % full; `GRADLE_USER_HOME` can be pointed at
-  `/var/www`, which has ~20 GB free).
+- **Infra note (2026-12-14):** the AI host `ai2.tfl.su` went down
+  (502 on every path) mid-stage, which broke food-estimate from the
+  phone ("не удалось рассчитать значение"). Switched
+  `apps/next/.env.local` to the live host `AI_BASE_URL=https://ai.tfl.su/v1`
+  + `AI_MODEL=qwen3.8-27b` (same `AI_API_KEY` accepted; verified
+  end-to-end). `docs/OPS.md` updated. If the old host/model comes
+  back, the values are one-line reverts.

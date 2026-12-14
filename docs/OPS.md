@@ -8,8 +8,13 @@
 - **Demo login:** `demo@mentat.local` / `demo1234`
 - **DB:** `apps/next/data/mentat.db` (SQLite via `@libsql/client`)
 - **Server env:** `apps/next/.env.local`
-  - `AI_BASE_URL=https://ai2.tfl.su/v1` — https-only; vLLM, chat model only, **no audio endpoint**
-  - `AI_MODEL=qwen4-35b-a3b`
+  - `AI_BASE_URL=https://ai.tfl.su/v1` — https-only; vLLM, chat model only, **no audio endpoint**.
+    (2026-12-14: `https://ai2.tfl.su/v1` started returning 502 on every path — the
+    upstream vLLM is down. The live host `ai.tfl.su` (same IP 94.232.64.226) accepts
+    the same `AI_API_KEY`; verify with `curl -H "Authorization: Bearer $AI_API_KEY"
+    https://ai.tfl.su/v1/models`.)
+  - `AI_MODEL=qwen3.8-27b` (the only model served by the live host as of 2026-12-14;
+    previously `qwen4-35b-a3b` on `ai2.tfl.su`)
   - `WHISPER_MODEL=` — empty; voice input disabled until an ASR endpoint is supplied
   - `WEB_BASE_URL=http://localhost:3000` — base URL baked into password-reset
     links (`/api/auth/forgot-password` returns the link as `devResetUrl` outside
