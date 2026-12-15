@@ -124,6 +124,8 @@ export function createMoney(
     title: string;
     amountCents: number;
     type?: MoneyEntry["type"];
+    category?: MoneyEntry["category"];
+    note?: string | null;
     date: string;
   },
 ): MoneyEntry {
@@ -135,6 +137,8 @@ export function createMoney(
     title: data.title,
     amountCents: data.amountCents,
     type: data.type ?? "expense",
+    category: data.category ?? "other",
+    note: data.note ?? null,
     date: data.date,
     createdAt: now,
     updatedAt: now,
@@ -152,6 +156,8 @@ export function updateMoney(
     title?: string;
     amountCents?: number;
     type?: MoneyEntry["type"];
+    category?: MoneyEntry["category"];
+    note?: string | null;
     date?: string;
   },
 ): MoneyEntry | null {

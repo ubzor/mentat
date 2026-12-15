@@ -24,6 +24,12 @@ const moneyRow = z.object({
   title: z.string(),
   amountCents: z.number().int(),
   type: z.enum(["expense", "purchase", "income"]),
+  // stage-0014: expense category + optional note (defaults keep payloads
+  // from pre-0014 clients — which lack the columns — valid)
+  category: z
+    .enum(["food", "transport", "shopping", "bills", "other"])
+    .default("other"),
+  note: z.string().nullable().default(null),
   date: z.string(),
   createdAt: z.string(),
   updatedAt: z.string(),

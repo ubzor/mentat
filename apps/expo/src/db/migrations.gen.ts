@@ -19,5 +19,9 @@ export const migrations = [
   {
     "id": "0004_dizzy_the_hunter",
     "sql": "ALTER TABLE `meds` ADD `stock_count` real;"
+  },
+  {
+    "id": "0005_omniscient_toad",
+    "sql": "ALTER TABLE `money_entries` ADD `category` text DEFAULT 'other' NOT NULL;--> statement-breakpoint\nALTER TABLE `money_entries` ADD `note` text;"
   }
 ] as const;

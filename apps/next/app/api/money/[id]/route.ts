@@ -23,11 +23,15 @@ export async function PATCH(
   const patch: {
     title?: string;
     type?: "expense" | "purchase" | "income";
+    category?: "food" | "transport" | "shopping" | "bills" | "other";
+    note?: string | null;
     date?: string;
     amountCents?: number;
   } = {};
   if (parsed.data.title !== undefined) patch.title = parsed.data.title;
   if (parsed.data.type !== undefined) patch.type = parsed.data.type;
+  if (parsed.data.category !== undefined) patch.category = parsed.data.category;
+  if (parsed.data.note !== undefined) patch.note = parsed.data.note;
   if (parsed.data.date !== undefined) patch.date = parsed.data.date;
   // Accept either `amount` (main unit) or `amountCents` directly.
   const amount = (raw as { amount?: unknown })?.amount;

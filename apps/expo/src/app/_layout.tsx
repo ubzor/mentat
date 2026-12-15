@@ -13,6 +13,7 @@ import { navDarkTheme, navLightTheme } from "@/nav-theme";
 import { LocaleProvider } from "@/i18n";
 import { loadAuth, useAuth } from "@/store/auth";
 import { loadSettings, useSettings } from "@/store/settings";
+import { loadCurrency, useCurrency } from "@/store/currency";
 import { loadTheme, useAppScheme, useTheme } from "@/store/theme";
 
 SplashScreen.preventAutoHideAsync().catch(() => {});
@@ -21,6 +22,7 @@ export default function RootLayout() {
   const { user, ready } = useAuth();
   const { mode, ready: themeReady } = useTheme();
   const settingsReady = useSettings((s) => s.ready);
+  const currencyReady = useCurrency((s) => s.ready);
   // Router UI (tab bar, headers) colors: resolved scheme, live-switchable.
   const navTheme = useAppScheme() === "dark" ? navDarkTheme : navLightTheme;
 
@@ -28,6 +30,7 @@ export default function RootLayout() {
     loadAuth();
     loadTheme();
     loadSettings();
+    loadCurrency();
   }, []);
 
   useEffect(() => {
@@ -36,7 +39,7 @@ export default function RootLayout() {
     return startSyncWatcher();
   }, [ready, themeReady]);
 
-  if (!ready || !themeReady || !settingsReady) return null;
+  if (!ready || !themeReady || !settingsReady || !currencyReady) return null;
 
   return (
     <GestureHandlerRootView>

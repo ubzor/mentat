@@ -44,6 +44,8 @@ app.post("/", async (c) => {
       title: parsed.data.title,
       amountCents: Math.round(parsed.data.amount * 100),
       type: parsed.data.type ?? "expense",
+      category: parsed.data.category ?? "other",
+      note: parsed.data.note ?? null,
       date: parsed.data.date ?? today(),
     })
     .run();

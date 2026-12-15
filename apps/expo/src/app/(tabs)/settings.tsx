@@ -5,6 +5,7 @@ import { SERVER_URL } from "@/config";
 import { useLocale } from "@/i18n";
 import { clearAuth, useAuth } from "@/store/auth";
 import { useSettings } from "@/store/settings";
+import { useCurrency } from "@/store/currency";
 import { useTheme } from "@/store/theme";
 
 export default function SettingsScreen() {
@@ -12,6 +13,7 @@ export default function SettingsScreen() {
   const { user } = useAuth();
   const { mode: themeMode, setMode: setThemeMode } = useTheme();
   const { voiceConfirm, setVoiceConfirm } = useSettings();
+  const { currency, setCurrency } = useCurrency();
   const router = useRouter();
 
   const signOut = async () => {
@@ -28,9 +30,10 @@ export default function SettingsScreen() {
         version: Constants.expoConfig?.version ?? "1.0.0",
         locale,
         themeMode,
+        currency,
         voiceConfirm,
       }}
-      on={{ setLocale, setThemeMode, setVoiceConfirm, signOut }}
+      on={{ setLocale, setCurrency, setThemeMode, setVoiceConfirm, signOut }}
     />
   );
 }

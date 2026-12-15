@@ -1,4 +1,4 @@
-import { useEffect, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Alert, Pressable, Text, View } from 'react-native';
 import { useAppScheme } from '@/store/theme';
 import Animated, {
@@ -7,6 +7,7 @@ import Animated, {
   FadeInDown,
   interpolate,
   interpolateColor,
+  runOnJS,
   useAnimatedScrollHandler,
   useAnimatedStyle,
   useSharedValue,
@@ -17,11 +18,14 @@ import Animated, {
   type SharedValue,
 } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { GestureDetector, usePanGesture } from 'react-native-gesture-handler';
 import {
   AudioLines,
   Bell,
+  Check,
   ChevronRight,
   Cloud,
+  Coins,
   CreditCard,
   Globe,
   LifeBuoy,
@@ -40,6 +44,8 @@ import {
 import { useLocale } from '@/i18n';
 import type { Locale } from '@/i18n';
 import type { ThemeMode } from '@/store/theme';
+import type { Currency } from '@/store/currency';
+import { Overlay } from '@/components/ui/gluestack';
 
 // ─── Brand ──────────────────────────────────────────────────────────────────
 // The screen's accent. Every accent colour below derives from these, so changing them rebrands the screen.
@@ -65,12 +71,16 @@ export type Data = {
   version: string;
   locale: Locale;
   themeMode: ThemeMode;
+  /** Display currency for money amounts (stage 0015). */
+  currency: Currency;
   /** Confirm voice-recognized actions (stage 0010 pt.3). */
   voiceConfirm: boolean;
 };
 export type Actions = {
-  /** Switch the app language (ru ⇄ en). */
+  /** Set the app language (from the language picker sheet). */
   setLocale?: (locale: Locale) => void;
+  /** Set the display currency (from the currency picker sheet). */
+  setCurrency?: (currency: Currency) => void;
   /** Set the theme mode (system | light | dark). */
   setThemeMode?: (mode: ThemeMode) => void;
   /** Toggle "confirm voice-recognized actions". */
@@ -87,6 +97,7 @@ const SAMPLE: Data = {
   version: '1.0.0',
   locale: 'en',
   themeMode: 'system',
+  currency: 'usd',
   voiceConfirm: true,
 };
 
@@ -315,6 +326,147 @@ function AppearanceRow({ mode, onMode, delay }: { mode: ThemeMode; onMode: (m: T
   );
 }
 
+// ─── Selection sheet (stage 0015): pick one value from a short list ─────────
+// One reusable sheet for both pickers (language, currency). Same shell idiom
+// as the Money/Food add sheets: gluestack `Overlay` + Reanimated spring +
+// pan-to-dismiss, content-sized (measured in onLayout like the Money sheet).
+// Tapping an option applies it immediately and closes the sheet. The content
+// stays mounted through the close animation so the exit is a slide-out, not a
+// collapse (the stage-0014 Money-sheet lesson).
+
+type SelectOption = { id: string; label: string; symbol?: string };
+
+function SelectSheet({
+  open,
+  onClose,
+  title,
+  options,
+  selectedId,
+  onSelect,
+}: {
+  open: boolean;
+  onClose: () => void;
+  title: string;
+  options: SelectOption[];
+  selectedId: string;
+  onSelect: (id: string) => void;
+}) {
+  const { t } = useLocale();
+  const c = usePalette();
+  const [mounted, setMounted] = useState(open);
+  const heightRef = useSharedValue(320);
+  const offset = useSharedValue(480); // 0 = fully open
+  const backdrop = useSharedValue(0);
+  const drag = useSharedValue(0);
+
+  // Mount on open, adjusted during render (the close path unmounts from the
+  // timer below, after the exit animation finishes).
+  if (open && !mounted) setMounted(true);
+
+  const closeRef = useRef(onClose);
+  useEffect(() => {
+    closeRef.current = onClose;
+  }, [onClose]);
+  const jsClose = useCallback(() => {
+    closeRef.current();
+  }, []);
+
+  useEffect(() => {
+    if (open) {
+      const id = requestAnimationFrame(() => {
+        offset.value = withSpring(0, SPRING);
+        backdrop.value = withTiming(1, { duration: 220, easing: Easing.out(Easing.quad) });
+      });
+      return () => cancelAnimationFrame(id);
+    }
+    if (!mounted) return;
+    offset.value = withSpring(heightRef.value, SPRING);
+    backdrop.value = withTiming(0, { duration: 200, easing: Easing.in(Easing.quad) });
+    const id = setTimeout(() => setMounted(false), 420);
+    return () => clearTimeout(id);
+  }, [open, mounted, offset, backdrop, heightRef]);
+
+  const gesture = usePanGesture({
+    onActivate: () => {
+      "worklet";
+      drag.value = 0;
+    },
+    onUpdate: (e) => {
+      "worklet";
+      drag.value = Math.max(0, e.translationY);
+    },
+    onFinalize: () => {
+      "worklet";
+      const dy = drag.value;
+      drag.value = 0;
+      if (dy > 110) runOnJS(jsClose)();
+    },
+  });
+
+  const contentStyle = useAnimatedStyle(() => ({
+    transform: [{ translateY: Math.max(0, offset.value + drag.value) }],
+  }));
+  const backdropStyle = useAnimatedStyle(() => ({ opacity: backdrop.value }));
+
+  if (!mounted) return null;
+
+  return (
+    <Overlay isOpen isKeyboardDismissable={false}>
+      <Animated.View className="absolute inset-0" style={[{ backgroundColor: 'rgba(0,0,0,0.55)' }, backdropStyle]} />
+      <Animated.View
+        className="absolute left-0 right-0 bottom-0"
+        style={[{ backgroundColor: c.card, borderTopLeftRadius: 24, borderTopRightRadius: 24 }, contentStyle]}
+        onLayout={(e) => {
+          heightRef.value = e.nativeEvent.layout.height;
+        }}
+      >
+        <GestureDetector gesture={gesture}>
+          <View className="items-center" style={{ paddingTop: 8, paddingBottom: 2 }}>
+            <View style={{ width: 36, height: 4, borderRadius: 2, backgroundColor: c.faint }} />
+          </View>
+          <View className="flex-row items-center px-[16px] py-[10px]">
+            <Text className="flex-1 text-[17px] font-semibold text-foreground">{title}</Text>
+            <Pressable
+              role="button"
+              aria-label={t('cancel')}
+              hitSlop={8}
+              onPress={onClose}
+              className="h-[32px] px-[13px] rounded-[16px] justify-center opacity-100 active:opacity-60"
+              style={{ backgroundColor: c.wash(ACCENT) }}
+            >
+              <Text className="text-[14px] font-semibold" style={{ color: c.accent }}>{t('cancel')}</Text>
+            </Pressable>
+          </View>
+        </GestureDetector>
+        <View>
+          {options.map((o, i) => {
+            const selected = o.id === selectedId;
+            return (
+              <View key={o.id}>
+                {i > 0 ? <View className="h-px ml-[14px]" style={{ backgroundColor: c.line }} /> : null}
+                <Pressable
+                  role="radio"
+                  aria-checked={selected}
+                  aria-label={o.symbol ? `${o.label}, ${o.symbol}` : o.label}
+                  onPress={() => {
+                    onSelect(o.id);
+                    onClose();
+                  }}
+                  className="min-h-[52px] flex-row items-center gap-[12px] px-[14px] bg-transparent active:bg-[#F4F4F6] dark:active:bg-[#1E1E22]"
+                >
+                  {o.symbol ? <Text className="w-[22px] text-[16px] text-muted-foreground">{o.symbol}</Text> : null}
+                  <Text className="flex-1 text-[16px] font-medium text-foreground">{o.label}</Text>
+                  {selected ? <Check size={20} color={c.accent} strokeWidth={2.6} /> : null}
+                </Pressable>
+              </View>
+            );
+          })}
+        </View>
+      </Animated.View>
+    </Overlay>
+  );
+}
+
 // ─── Profile and storage cards ──────────────────────────────────────────────
 
 /** The app has no avatars — a letter tile keeps the card's shape. */
@@ -419,6 +571,9 @@ export default function SettingsScreen({ data = SAMPLE, on = {} }: Props) {
   const { t } = useLocale();
   const c = usePalette();
   const insets = useSafeAreaInsets();
+  // Stage 0015: which picker sheet is open (null = none). The rows open the
+  // sheets instead of toggling in place — a proper list-based selection.
+  const [picker, setPicker] = useState<'language' | 'currency' | null>(null);
 
   // Stub for every row the app has not wired yet (same convention as the
   // auth screens' OAuth placeholders): the row stays, the feature does not.
@@ -453,6 +608,14 @@ export default function SettingsScreen({ data = SAMPLE, on = {} }: Props) {
     icon: Globe,
     tint: '#0EA5E9',
     value: data.locale === 'ru' ? 'Русский' : 'English',
+  };
+
+  const currency: Link = {
+    id: 'currency',
+    label: t('currency'),
+    icon: Coins,
+    tint: '#16A34A',
+    value: data.currency === 'rub' ? t('cur_rub') : data.currency === 'eur' ? t('cur_eur') : t('cur_usd'),
   };
 
   const support: Link[] = [
@@ -515,8 +678,9 @@ export default function SettingsScreen({ data = SAMPLE, on = {} }: Props) {
               }
             />
           ))}
-          <LinkRow item={language} delay={300 + toggles.length * 45} onPress={() => on.setLocale?.(data.locale === 'ru' ? 'en' : 'ru')} />
-          <AppearanceRow mode={data.themeMode} onMode={(m) => on.setThemeMode?.(m)} delay={300 + (toggles.length + 1) * 45} />
+          <LinkRow item={language} delay={300 + toggles.length * 45} onPress={() => setPicker('language')} />
+          <LinkRow item={currency} delay={300 + (toggles.length + 1) * 45} onPress={() => setPicker('currency')} />
+          <AppearanceRow mode={data.themeMode} onMode={(m) => on.setThemeMode?.(m)} delay={300 + (toggles.length + 2) * 45} />
         </Section>
 
         <Section title={t('settings_support')} delay={340} footer={`${t('server_url')}: ${data.serverUrl}`}>
@@ -543,6 +707,31 @@ export default function SettingsScreen({ data = SAMPLE, on = {} }: Props) {
           {t('settings_version')} {data.version}
         </Animated.Text>
       </Animated.ScrollView>
+
+      {/* Stage 0015 pickers: list-based selection instead of tap-to-toggle. */}
+      <SelectSheet
+        open={picker === 'language'}
+        onClose={() => setPicker(null)}
+        title={t('language')}
+        options={[
+          { id: 'ru', label: 'Русский' },
+          { id: 'en', label: 'English' },
+        ]}
+        selectedId={data.locale}
+        onSelect={(id) => on.setLocale?.(id === 'ru' ? 'ru' : 'en')}
+      />
+      <SelectSheet
+        open={picker === 'currency'}
+        onClose={() => setPicker(null)}
+        title={t('currency')}
+        options={[
+          { id: 'rub', label: t('cur_rub'), symbol: '₽' },
+          { id: 'eur', label: t('cur_eur'), symbol: '€' },
+          { id: 'usd', label: t('cur_usd'), symbol: '$' },
+        ]}
+        selectedId={data.currency}
+        onSelect={(id) => on.setCurrency?.(id === 'rub' ? 'rub' : id === 'eur' ? 'eur' : 'usd')}
+      />
 
       {/* Header bar, over the list and under the status bar */}
       <View pointerEvents="none" className="absolute top-0 left-0 right-0" style={{ paddingTop: insets.top }}>

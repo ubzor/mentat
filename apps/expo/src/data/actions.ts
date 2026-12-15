@@ -31,6 +31,8 @@ export function applyActions(userId: string, actions: ParsedAction[]): number {
           title: action.title,
           amountCents: action.amountCents,
           type: action.entryType,
+          // stage 0014: the LLM classifies the category; absent → "other"
+          category: action.category ?? "other",
           date: action.date ?? today(),
         });
         written++;

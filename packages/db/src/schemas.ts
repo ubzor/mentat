@@ -36,6 +36,8 @@ export const moneyCreateSchema = createInsertSchema(schema.moneyEntries)
   .pick({
     title: true,
     type: true,
+    category: true,
+    note: true,
     date: true,
   })
   .partial({ date: true })
@@ -52,12 +54,16 @@ export const moneyUpdateSchema = createUpdateSchema(schema.moneyEntries)
     id: true,
     title: true,
     type: true,
+    category: true,
+    note: true,
     date: true,
     amountCents: true,
   })
   .partial({
     title: true,
     type: true,
+    category: true,
+    note: true,
     date: true,
     amountCents: true,
   });

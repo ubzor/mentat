@@ -67,6 +67,18 @@ export const moneyEntries = sqliteTable(
     type: text("type", { enum: ["expense", "purchase", "income"] })
       .notNull()
       .default("expense"),
+    /**
+     * Expense category (stage 0014) — drives the Money tab's category
+     * chips. NOT NULL with a default: pre-0014 rows (web/AI-created)
+     * migrate to 'other' without losing anything.
+     */
+    category: text("category", {
+      enum: ["food", "transport", "shopping", "bills", "other"],
+    })
+      .notNull()
+      .default("other"),
+    /** optional free-form note (stage 0014) */
+    note: text("note"),
     /** ISO date YYYY-MM-DD */
     date: text("date").notNull(),
     createdAt: text("created_at")
@@ -255,3 +267,4 @@ export type PasswordReset = typeof passwordResets.$inferSelect;
 export type NewPasswordReset = typeof passwordResets.$inferInsert;
 
 export type MoneyType = MoneyEntry["type"];
+export type MoneyCategory = MoneyEntry["category"];

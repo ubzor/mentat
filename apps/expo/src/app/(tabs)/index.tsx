@@ -6,6 +6,7 @@ import { listFood, listMoney, listTasks } from "@/data/local";
 import { useLocale } from "@/i18n";
 import { localIso, useToday } from "@/lib/use-today";
 import { useAuth } from "@/store/auth";
+import { placeMoney, useCurrency } from "@/store/currency";
 
 /**
  * Stage 0012: the "Сегодня" card filters rows by the local day, so it
@@ -15,8 +16,9 @@ import { useAuth } from "@/store/auth";
  * at UTC+3 and desync from the Food page's local-day grouping.)
  */
 export default function HomeScreen() {
-  const { t } = useLocale();
+  const { t, locale } = useLocale();
   const { user } = useAuth();
+  const { currency } = useCurrency();
   const today = useToday();
 
   const { data: tasks = [] } = useQuery({
@@ -47,6 +49,20 @@ export default function HomeScreen() {
     .filter((x) => localIso(new Date(x.eatenAt)) === t0)
     .reduce((s, x) => s + x.kcal, 0);
 
+  // Stage 0015: the money value carries the user's display currency
+  // (symbol + locale formatting; the cents are never converted).
+  const moneyTag = locale === "ru" ? "ru-RU" : "en-US";
+  const moneyLabel =
+    (moneyToday < 0 ? "\u2212" : "") +
+    placeMoney(
+      moneyTag,
+      currency,
+      (Math.abs(moneyToday) / 100).toLocaleString(moneyTag, {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2,
+      }),
+    );
+
   return (
     <View className="flex-1 gap-3 bg-gray-50 p-4">
       <AiInput />
@@ -61,7 +77,7 @@ export default function HomeScreen() {
           </View>
           <View className="flex-1 items-center rounded-xl bg-gray-100 p-3">
             <RNText className="text-2xl font-bold text-gray-900">
-              {(moneyToday / 100).toFixed(2)}
+              {moneyLabel}
             </RNText>
             <MutedText>{t("day_total")}</MutedText>
           </View>

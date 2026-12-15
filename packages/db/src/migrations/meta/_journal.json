@@ -43,6 +43,13 @@
       "when": 1797338579449,
       "tag": "0005_short_bastion",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "6",
+      "when": 1797356767379,
+      "tag": "0006_outgoing_mordo",
+      "breakpoints": true
     }
   ]
 }

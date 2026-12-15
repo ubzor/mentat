@@ -3,16 +3,40 @@
  * (https://gluestack.io/preview/transaction-history) rebuilt for the Money
  * tab.
  *
- * The original is a Pro pattern (code unavailable on this gluestack plan),
- * so the screen is reconstructed from the live preview: the recorded
+ * Stage 0005 reconstructed the screen from the live preview (recorded
  * structure, palettes, sample data and interaction states live in
- * `docs/stages/0005-money-transaction-pattern/log.md` (appendix A in
- * `task.md`).
+ * `docs/stages/0005-money-transaction-pattern/log.md`). Stage 0014 wires it
+ * to REAL data:
+ *
+ *  - the user's `money_entries` rows are mapped into month blocks
+ *    (`rowsToData`); Money in / Money out, the month-over-month delta and
+ *    the category totals are computed from the rows.
+ *  - the month stepper navigates calendar months (±1; "next" disabled on
+ *    the current month); month labels are dynamic locale month-year —
+ *    no more sample "November 2026".
+ *  - row tiles are derived from the data: the category icon (food →
+ *    UtensilsCrossed, transport → Bus, shopping → ShoppingCart, bills →
+ *    Zap, other → Receipt) over a deterministic colour from the entry
+ *    title (replaces the hardcoded merchant-name tiles; no person-tile).
+ *  - the row meta line is "category · HH:MM"; the time is the LOCAL clock
+ *    time of `createdAt`, shown only when the entry was created on its
+ *    own date (backdated rows show the category only — no invented time).
+ *  - the expanded card = date + category + note (when set) + **Edit**
+ *    (the add sheet, prefilled) + **Delete** (two-tap confirm, Food
+ *    convention).
+ *  - a circular "+" button (bottom-right) opens the add sheet: name /
+ *    amount / expense-income / category / note; date = today.
+ *
+ * Fields the reference showed that have no data model behind them are
+ * gone: the payment-instrument / "reference" detail lines, the pending /
+ * refund badges, the fake everyday-card string, and the Split / Repeat /
+ * Report actions. The header export button stays a "coming soon" stub.
  *
  * gluestack-ui v5 components where they can express the reference
  * (Tabs with the sliding pill indicator, Input, Pressable/Button — see
- * `@/components/ui/gluestack`); plain RN + Reanimated where gluestack
- * cannot (sticky day-group headers, count-up stat numbers, row expansion).
+ * `@/components/ui/gluestack`; the add sheet sits on gluestack's
+ * `Overlay`); plain RN + Reanimated where gluestack cannot (sticky
+ * day-group headers, count-up stat numbers, row expansion, sheet shell).
  *
  * Note on sticky headers: RN 0.88 (Expo SDK 58) moved `stickyHeaderIndices`
  * from FlatList to ScrollView, and it docks *whole direct children*. The
@@ -21,11 +45,9 @@
  * day-header child is one of the sticky indices (opaque page-bg, 40 px),
  * matching the reference's `position: sticky` 40-px group headers.
  *
- * No network: everything is sample data.
- *
- * Contract: same Data/Actions convention as `nutrition-log.tsx` — on its
- * own it runs on SAMPLE data with local state; a later stage wires real
- * data. Unwired actions answer with "coming soon".
+ * Contract: `data` is REQUIRED (stage 0014 removed the sample mode); the
+ * route (`money.tsx`) maps the local `money_entries` rows via
+ * `rowsToData` and writes back through `@/data/local` via `Actions`.
  */
 import {
   GButton,
@@ -39,9 +61,17 @@ import {
   GTabsList,
   GTabsTrigger,
   GTabsTriggerText,
+  Overlay,
 } from "@/components/ui/gluestack";
+import type { MoneyEntry } from "@mentat/db";
 import { useLocale } from "@/i18n";
 import { useAppScheme } from "@/store/theme";
+import {
+  CURRENCY_SYMBOLS,
+  placeMoney,
+  useCurrency,
+  type Currency,
+} from "@/store/currency";
 import React, {
   useCallback,
   useEffect,
@@ -51,6 +81,10 @@ import React, {
 } from "react";
 import {
   Alert,
+  Dimensions,
+  Keyboard,
+  KeyboardAvoidingView,
+  Platform,
   ScrollView,
   Text as RNText,
   View,
@@ -59,35 +93,37 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import {
   ArrowLeft,
   ArrowUpRight,
-  Briefcase,
   Bus,
-  Clapperboard,
-  Coffee,
-  Cross,
+  ChevronLeft,
+  ChevronRight,
   Download,
-  Landmark,
-  MonitorSmartphone,
-  Music,
-  Plane,
+  Plus,
+  Receipt,
   Search,
-  Shirt,
   ShoppingCart,
-  TrainFront,
   TrendingDown,
   TrendingUp,
   type LucideIcon,
   UtensilsCrossed,
-  Wifi,
+  X,
   Zap,
-  ChevronLeft,
-  ChevronRight,
 } from "lucide-react-native";
-import Animated, { FadeInDown } from "react-native-reanimated";
+import Animated, {
+  Easing,
+  FadeInDown,
+  runOnJS,
+  useAnimatedStyle,
+  useSharedValue,
+  withSpring,
+  withTiming,
+  type WithSpringConfig,
+} from "react-native-reanimated";
+import { GestureDetector, usePanGesture } from "react-native-gesture-handler";
 
 // ─── Palette ────────────────────────────────────────────────────────────────
 // The reference screen ships its own iOS-system-style identity (stage
-// decision 1) — it is not the app's blue primary. Every colour below derives
-// from this palette; the screen themes itself for both app themes.
+// 0005 decision 1) — it is not the app's blue primary. Every colour below
+// derives from this palette; the screen themes itself for both app themes.
 
 type Palette = ReturnType<typeof usePalette>;
 
@@ -101,7 +137,6 @@ function usePalette() {
     nested: dark ? "#222225" : "#F4F4F5",
     tabBar: dark ? "#141416" : "#E6E6E9",
     tabPill: dark ? "#2E2E33" : "#FFFFFF",
-    personTile: dark ? "#222225" : "#F4F4F5",
     hairline: dark ? "#29292D" : "rgba(0,0,0,0.06)",
     // text
     strong: dark ? "#FAFAFA" : "#0A0A0A",
@@ -110,36 +145,42 @@ function usePalette() {
     // values
     green: dark ? "#34D399" : "#059669",
     red: dark ? "#FF6B6B" : "#E5484D",
-    pendingText: dark ? "#FBBF24" : "#B45309",
-    pendingBg: "rgba(245,158,11,0.16)",
-    refundText: dark ? "#34D399" : "#059669",
-    refundBg: dark ? "rgba(52,211,153,0.15)" : "rgba(16,185,129,0.14)",
     greenTint: dark ? "rgba(52,211,153,0.15)" : "rgba(5,150,105,0.14)",
     redTint: dark ? "rgba(255,107,107,0.15)" : "rgba(229,72,77,0.14)",
   };
 }
 
+// ─── Motion ─────────────────────────────────────────────────────────────────
+
+const SPRING: WithSpringConfig = { damping: 18, stiffness: 220, mass: 0.8 };
+
 // ─── Formatting helpers ─────────────────────────────────────────────────────
+// Money formatting is currency-aware (stage 0015): the symbol + placement
+// come from `@/store/currency` (`placeMoney` / `CURRENCY_SYMBOLS`). The
+// stored cents are never converted — the currency only relabels the
+// formatting.
 
 function useFmt() {
   const { locale } = useLocale();
+  const { currency } = useCurrency();
   const tag = locale === "ru" ? "ru-RU" : "en-US";
   return useMemo(
     () => ({
       tag,
-      /** "$4,676.00" (en) / "4 676,00 $" (ru) */
+      currency,
+      /** bare symbol for the add-sheet amount field */
+      currencySymbol: CURRENCY_SYMBOLS[currency],
+      /** "$4,676.00" (en) / "4 676,00 $" (ru) — currency-aware */
       money: (cents: number) => {
         const abs = (Math.abs(cents) / 100).toLocaleString(tag, {
           minimumFractionDigits: 2,
           maximumFractionDigits: 2,
         });
-        return tag === "ru-RU" ? `${abs} $` : `$${abs}`;
+        return placeMoney(tag, currency, abs);
       },
       /** "$272" (en) / "272 $" (ru) — category chip values */
       moneyInt: (dollars: number) =>
-        tag === "ru-RU"
-          ? `${dollars.toLocaleString(tag)} $`
-          : `$${dollars.toLocaleString(tag)}`,
+        placeMoney(tag, currency, dollars.toLocaleString(tag)),
       pct: (p: number) =>
         `${p.toLocaleString(tag, { maximumFractionDigits: 1 })}%`,
       /** "Wed, Nov 25" (en) / "ср, 25 ноя" (ru) */
@@ -149,19 +190,43 @@ function useFmt() {
           month: "short",
           day: "numeric",
         }),
+      /** "December 2026" (en) / "декабрь 2026" (ru) — month stepper label.
+          Assembled from parts instead of one toLocaleDateString call: ru's
+          full pattern appends " г.", and Android's ICU writes it after a
+          no-break space (Node's ICU uses a regular one), so stripping the
+          suffix by regex is locale-engine dependent. Month name + year is
+          deterministic in both locales. */
+      monthLabel: (id: string) => {
+        const [y, m] = id.split("-").map(Number);
+        const month = new Date(y, m - 1, 1).toLocaleDateString(tag, {
+          month: "long",
+        });
+        return `${month} ${y}`;
+      },
+      /** "Nov" (en) / "нояб." (ru) — the "vs prev month" caption */
+      monthShort: (id: string) => {
+        const [y, m] = id.split("-").map(Number);
+        return new Date(y, m - 1, 1).toLocaleDateString(tag, { month: "short" });
+      },
+      /** local "HH:MM" (ru 24 h / en 12 h — locale-driven) */
+      time: (ms: number) =>
+        new Date(ms).toLocaleTimeString(tag, {
+          hour: "2-digit",
+          minute: "2-digit",
+        }),
     }),
-    [tag],
+    [tag, currency],
   );
 }
 
 // The signed formatter above is fiddly — keep one implementation.
-function makeSigned(tag: string) {
+function makeSigned(tag: string, currency: Currency) {
   return (cents: number) => {
     const num = (Math.abs(cents) / 100).toLocaleString(tag, {
       minimumFractionDigits: 2,
       maximumFractionDigits: 2,
     });
-    const money = tag === "ru-RU" ? `${num} $` : `$${num}`;
+    const money = placeMoney(tag, currency, num);
     return `${cents >= 0 ? "+" : "\u2212"}${money}`;
   };
 }
@@ -190,316 +255,17 @@ function useCountUp(target: number, duration = 700): number {
   return val;
 }
 
-// ─── Types & sample data ────────────────────────────────────────────────────
+// ─── Types & mapping ────────────────────────────────────────────────────────
 
 export type Category = "food" | "transport" | "shopping" | "bills" | "other";
 export type Tab = "all" | "income" | "expenses";
 
-export interface Tx {
-  id: string;
-  /** ISO date, e.g. "2026-11-27" */
-  iso: string;
-  /** reference-style clock time, e.g. "1:24 PM" (kept in en form in both locales, stage-4 convention) */
-  time: string;
-  name: string;
-  /** i18n key of the "meta · time" line (category word or status) */
-  metaKey: string;
-  /** signed cents: + income, − expense */
-  amountCents: number;
-  category: Category;
-  person?: boolean;
-  badge?: "pending" | "refund";
-  detail: {
-    /** i18n key of the payment instrument */
-    paidWithKey: string;
-    reference: string;
-    /** i18n key of the optional note line */
-    noteKey?: string;
-  };
-}
-
-export interface MonthData {
-  id: string;
-  /** i18n key, e.g. "November 2026" */
-  labelKey: string;
-  /** i18n key, e.g. "vs Oct" */
-  vsKey: string;
-  moneyInCents: number;
-  moneyInPct: number;
-  moneyOutCents: number;
-  moneyOutPct: number;
-  cats: { id: Category; labelKey: string; totalDollars: number }[];
-  txs: Tx[];
-  /** "today" in this sample month (null for past months) */
-  todayIso: string | null;
-  /** the current real month — Next month is disabled on it */
-  current: boolean;
-}
-
-/** Merchant tiles: colour + icon (people render as a grey circle + initials). */
-const TILES: Record<string, { color: string; icon: LucideIcon }> = {
-  "Corner Roastery": { color: "#A8623A", icon: Coffee },
-  "Loop Transit": { color: "#2F6BFF", icon: Bus },
-  "Metro Rides": { color: "#64748B", icon: TrainFront },
-  "Osteria Lucca": { color: "#D9463E", icon: UtensilsCrossed },
-  "Fieldnotes Market": { color: "#2E9E5B", icon: ShoppingCart },
-  "Tidewater Studio": { color: "#0E8F9E", icon: Briefcase },
-  "Bay Power & Light": { color: "#F59E0B", icon: Zap },
-  "Harbor Lights Cinema": { color: "#7C3AED", icon: Clapperboard },
-  "Linen & Loom": { color: "#7C8F4E", icon: Shirt },
-  Soundwave: { color: "#EC4899", icon: Music },
-  "Blue Door Cafe": { color: "#3B7DD8", icon: Coffee },
-  "Skyline Air": { color: "#0EA5E9", icon: Plane },
-  "Revenue Office": { color: "#6B7280", icon: Landmark },
-  "Pixel & Post": { color: "#4F46E5", icon: MonitorSmartphone },
-  "Fibernet Home": { color: "#F43F5E", icon: Wifi },
-  "Greenhouse Pharmacy": { color: "#0EA5A0", icon: Cross },
-};
-
-const CARD = { paidWithKey: "money_card_everyday" };
-const CASH = { paidWithKey: "money_cash" };
-
-/** November 2026 — "today" is Fri Nov 27 (per the reference's detail card). */
-const NOV_TXS: Tx[] = [
-  {
-    id: "nov-maya",
-    iso: "2026-11-27",
-    time: "1:24 PM",
-    name: "Maya Chen",
-    metaKey: "money_sent",
-    amountCents: -4850,
-    category: "other",
-    person: true,
-    detail: { ...CARD, reference: "WL-1127-6729", noteKey: "money_note_dinner_split" },
-  },
-  {
-    id: "nov-corner",
-    iso: "2026-11-27",
-    time: "8:12 AM",
-    name: "Corner Roastery",
-    metaKey: "money_meta_coffee",
-    amountCents: -640,
-    category: "food",
-    detail: { ...CASH, reference: "WL-1128-4410" },
-  },
-  {
-    id: "nov-loop",
-    iso: "2026-11-27",
-    time: "7:46 AM",
-    name: "Loop Transit",
-    metaKey: "money_meta_transit",
-    amountCents: -290,
-    category: "transport",
-    badge: "pending",
-    detail: { ...CASH, reference: "WL-1129-2288" },
-  },
-  {
-    id: "nov-metro1",
-    iso: "2026-11-26",
-    time: "11:42 PM",
-    name: "Metro Rides",
-    metaKey: "money_meta_ride",
-    amountCents: -1875,
-    category: "transport",
-    detail: { ...CASH, reference: "WL-1130-7714" },
-  },
-  {
-    id: "nov-osteria",
-    iso: "2026-11-26",
-    time: "8:30 PM",
-    name: "Osteria Lucca",
-    metaKey: "money_meta_restaurant",
-    amountCents: -9240,
-    category: "food",
-    detail: { ...CARD, reference: "WL-1131-9052" },
-  },
-  {
-    id: "nov-market1",
-    iso: "2026-11-26",
-    time: "5:16 PM",
-    name: "Fieldnotes Market",
-    metaKey: "money_meta_groceries",
-    amountCents: -8624,
-    category: "food",
-    detail: { ...CARD, reference: "WL-1132-3345" },
-  },
-  {
-    id: "nov-liam",
-    iso: "2026-11-26",
-    time: "10:05 AM",
-    name: "Liam Novak",
-    metaKey: "money_received",
-    amountCents: 6400,
-    category: "other",
-    person: true,
-    detail: { ...CASH, reference: "RC-1133-6120" },
-  },
-  {
-    id: "nov-tidewater",
-    iso: "2026-11-25",
-    time: "9:00 AM",
-    name: "Tidewater Studio",
-    metaKey: "money_meta_salary",
-    amountCents: 425000,
-    category: "other",
-    detail: { ...CARD, reference: "RC-1134-0091" },
-  },
-  {
-    id: "nov-baypower",
-    iso: "2026-11-25",
-    time: "6:30 AM",
-    name: "Bay Power & Light",
-    metaKey: "money_meta_utilities",
-    amountCents: -7420,
-    category: "bills",
-    detail: { ...CARD, reference: "WL-1135-8874" },
-  },
-  {
-    id: "nov-harbor",
-    iso: "2026-11-24",
-    time: "7:10 PM",
-    name: "Harbor Lights Cinema",
-    metaKey: "money_meta_movies",
-    amountCents: -3100,
-    category: "other",
-    detail: { ...CARD, reference: "WL-1136-2246" },
-  },
-  {
-    id: "nov-linen1",
-    iso: "2026-11-24",
-    time: "3:20 PM",
-    name: "Linen & Loom",
-    metaKey: "money_returned_item",
-    amountCents: 4200,
-    category: "other",
-    badge: "refund",
-    detail: { ...CARD, reference: "RC-1137-5563" },
-  },
-  {
-    id: "nov-sofia",
-    iso: "2026-11-23",
-    time: "12:15 PM",
-    name: "Sofia Reyes",
-    metaKey: "money_sent",
-    amountCents: -12000,
-    category: "other",
-    person: true,
-    detail: { ...CARD, reference: "WL-1138-1108" },
-  },
-  {
-    id: "nov-soundwave",
-    iso: "2026-11-23",
-    time: "8:00 AM",
-    name: "Soundwave",
-    metaKey: "money_meta_subscription",
-    amountCents: -999,
-    category: "bills",
-    detail: { ...CARD, reference: "WL-1139-4471" },
-  },
-  {
-    id: "nov-linen2",
-    iso: "2026-11-21",
-    time: "2:48 PM",
-    name: "Linen & Loom",
-    metaKey: "money_meta_clothing",
-    amountCents: -12899,
-    category: "shopping",
-    detail: { ...CARD, reference: "WL-1140-9930" },
-  },
-  {
-    id: "nov-bluedoor",
-    iso: "2026-11-21",
-    time: "11:05 AM",
-    name: "Blue Door Cafe",
-    metaKey: "money_meta_brunch",
-    amountCents: -1480,
-    category: "food",
-    detail: { ...CASH, reference: "WL-1141-3357" },
-  },
-  {
-    id: "nov-metro2",
-    iso: "2026-11-21",
-    time: "9:12 AM",
-    name: "Metro Rides",
-    metaKey: "money_meta_ride",
-    amountCents: -1430,
-    category: "transport",
-    detail: { ...CASH, reference: "WL-1142-6612" },
-  },
-  {
-    id: "nov-skyline",
-    iso: "2026-11-19",
-    time: "6:22 PM",
-    name: "Skyline Air",
-    metaKey: "money_meta_flights",
-    amountCents: -18640,
-    category: "transport",
-    detail: { ...CARD, reference: "WL-1143-2048" },
-  },
-  {
-    id: "nov-revenue",
-    iso: "2026-11-19",
-    time: "12:00 PM",
-    name: "Revenue Office",
-    metaKey: "money_meta_tax_refund",
-    amountCents: 32000,
-    category: "other",
-    detail: { ...CARD, reference: "RC-1144-7785" },
-  },
-  {
-    id: "nov-pixel",
-    iso: "2026-11-16",
-    time: "4:40 PM",
-    name: "Pixel & Post",
-    metaKey: "money_meta_electronics",
-    amountCents: -6450,
-    category: "shopping",
-    detail: { ...CARD, reference: "WL-1145-1126" },
-  },
-  {
-    id: "nov-fibernet",
-    iso: "2026-11-16",
-    time: "7:00 AM",
-    name: "Fibernet Home",
-    metaKey: "money_meta_internet",
-    amountCents: -5900,
-    category: "bills",
-    detail: { ...CARD, reference: "WL-1146-8893" },
-  },
-  {
-    id: "nov-market2",
-    iso: "2026-11-12",
-    time: "6:55 PM",
-    name: "Fieldnotes Market",
-    metaKey: "money_meta_groceries",
-    amountCents: -7218,
-    category: "food",
-    detail: { ...CARD, reference: "WL-1147-4409" },
-  },
-  {
-    id: "nov-pharmacy",
-    iso: "2026-11-12",
-    time: "1:10 PM",
-    name: "Greenhouse Pharmacy",
-    metaKey: "money_meta_pharmacy",
-    amountCents: -2360,
-    category: "other",
-    detail: { ...CASH, reference: "WL-1148-0236" },
-  },
-];
-
-/** October 2026 — the reference's previous-month dataset (one row). */
-const OCT_TXS: Tx[] = [
-  {
-    id: "oct-market",
-    iso: "2026-10-28",
-    time: "6:02 PM",
-    name: "Fieldnotes Market",
-    metaKey: "money_meta_groceries",
-    amountCents: -9412,
-    category: "food",
-    detail: { ...CARD, reference: "WL-1028-6610" },
-  },
+export const CATEGORIES: Category[] = [
+  "food",
+  "transport",
+  "shopping",
+  "bills",
+  "other",
 ];
 
 const CAT_LABEL: Record<Category, string> = {
@@ -510,68 +276,226 @@ const CAT_LABEL: Record<Category, string> = {
   other: "money_cat_other",
 };
 
-const SAMPLE_MONTHS: MonthData[] = [
-  {
-    id: "nov-2026",
-    labelKey: "money_month_nov",
-    vsKey: "money_vs_oct",
-    moneyInCents: 467600,
-    moneyInPct: 7.9,
-    moneyOutCents: 105415,
-    moneyOutPct: 9.6,
-    cats: [
-      { id: "food", labelKey: CAT_LABEL.food, totalDollars: 272 },
-      { id: "transport", labelKey: CAT_LABEL.transport, totalDollars: 222 },
-      { id: "shopping", labelKey: CAT_LABEL.shopping, totalDollars: 193 },
-      { id: "bills", labelKey: CAT_LABEL.bills, totalDollars: 143 },
-      { id: "other", labelKey: CAT_LABEL.other, totalDollars: 223 },
-    ],
-    txs: NOV_TXS,
-    todayIso: "2026-11-27",
-    current: true,
-  },
-  {
-    id: "oct-2026",
-    labelKey: "money_month_oct",
-    vsKey: "money_vs_sep",
-    moneyInCents: 433500,
-    moneyInPct: 1.5,
-    moneyOutCents: 96211,
-    moneyOutPct: 24.1,
-    cats: [
-      { id: "food", labelKey: CAT_LABEL.food, totalDollars: 174 },
-      { id: "transport", labelKey: CAT_LABEL.transport, totalDollars: 67 },
-      { id: "shopping", labelKey: CAT_LABEL.shopping, totalDollars: 543 },
-      { id: "bills", labelKey: CAT_LABEL.bills, totalDollars: 150 },
-      { id: "other", labelKey: CAT_LABEL.other, totalDollars: 28 },
-    ],
-    txs: OCT_TXS,
-    todayIso: null,
-    current: false,
-  },
+const CAT_ICON: Record<Category, LucideIcon> = {
+  food: UtensilsCrossed,
+  transport: Bus,
+  shopping: ShoppingCart,
+  bills: Zap,
+  other: Receipt,
+};
+
+/** The reference's merchant-tile palette — now keyed by a title hash. */
+const TILE_COLORS = [
+  "#A8623A",
+  "#2F6BFF",
+  "#D9463E",
+  "#2E9E5B",
+  "#0E8F9E",
+  "#7C3AED",
+  "#F59E0B",
+  "#EC4899",
 ];
 
-// ─── Contract ───────────────────────────────────────────────────────────────
-// What the screen shows (Data) and what it can do (Actions). On its own it
-// runs on SAMPLE with local state; a later stage plugs in real data and
-// handlers. Unwired actions answer with "coming soon".
+/**
+ * Deterministic tile colour from the entry title: the same title always
+ * gets the same colour (like the reference's per-merchant tiles),
+ * different titles spread over the palette.
+ */
+function tileColor(name: string): string {
+  let h = 0;
+  for (let i = 0; i < name.length; i++) h = (h * 31 + name.charCodeAt(i)) >>> 0;
+  return TILE_COLORS[h % TILE_COLORS.length];
+}
+
+/**
+ * A list row. `amountCents` is SIGNED in the reference's convention
+ * (+ income / − expense); `createdMs` feeds the "created on its own date"
+ * time rule below.
+ */
+export interface Tx {
+  id: string;
+  /** the entry's date column, "YYYY-MM-DD" */
+  iso: string;
+  name: string;
+  category: Category;
+  amountCents: number;
+  note: string | null;
+  createdMs: number;
+}
+
+export interface MonthData {
+  id: string;
+  moneyInCents: number;
+  moneyOutCents: number;
+  /** % change vs the previous calendar month; null = nothing to compare */
+  moneyInPct: number | null;
+  moneyOutPct: number | null;
+  cats: { id: Category; totalCents: number }[];
+  /** date desc, createdAt desc */
+  txs: Tx[];
+  /** "today" in this month (null for non-current months) */
+  todayIso: string | null;
+  /** the current real month — Next is disabled on it */
+  current: boolean;
+}
+
+/** What the add/edit sheet collects. */
+export interface MoneyDraft {
+  title: string;
+  /** positive magnitude in cents (the sign lives in `type`) */
+  amountCents: number;
+  type: "expense" | "income";
+  category: Category;
+  note: string | null;
+  /** "YYYY-MM-DD" (add: today; edit: the entry's date, unchanged) */
+  date: string;
+}
 
 export type Data = {
-  /** months, newest first (index 0 = the newest month) */
+  /** every month with ≥ 1 entry, newest first */
   months: MonthData[];
-  /** index into `months` to show first */
-  startMonthIndex?: number;
+  /** "YYYY-MM" of the current month — where the list starts */
+  currentMonthId: string;
+  /** local "YYYY-MM-DD" of today — the "today" day-group label anchor */
+  todayIso: string;
 };
+
 export type Actions = {
   onBack?: () => void;
   onExport?: (month: MonthData) => void;
-  onSplit?: (tx: Tx) => void;
-  onRepeat?: (tx: Tx) => void;
-  onReport?: (tx: Tx) => void;
+  onAdd?: (draft: MoneyDraft) => void;
+  onUpdate?: (tx: Tx, draft: MoneyDraft) => void;
+  onDelete?: (tx: Tx) => void;
 };
-type Props = { data?: Data; on?: Actions };
 
-const SAMPLE: Data = { months: SAMPLE_MONTHS, startMonthIndex: 0 };
+type Props = { data: Data; on?: Actions };
+
+// ─── Mapping helpers ────────────────────────────────────────────────────────
+
+/** Local-time "YYYY-MM-DD" (same convention as the Food/Health patterns). */
+function localIso(d: Date): string {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(
+    d.getDate(),
+  ).padStart(2, "0")}`;
+}
+
+/**
+ * `createdAt` arrives in two shapes: client rows are ISO-8601
+ * ("2026-12-11T12:21:19.646Z"); server-created rows are SQLite's
+ * `datetime('now')` = "2026-12-10 22:12:48" (UTC, no marker). Both are
+ * UTC instants.
+ */
+function parseDbDate(s: string): Date {
+  const d = s.includes("T") ? new Date(s) : new Date(s.replace(" ", "T") + "Z");
+  return Number.isNaN(d.getTime()) ? new Date(0) : d;
+}
+
+/** "YYYY-MM" of the previous calendar month. */
+function prevMonthId(id: string): string {
+  const [y, m] = id.split("-").map(Number);
+  return m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, "0")}`;
+}
+
+/** "YYYY-MM" of the next calendar month. */
+function nextMonthId(id: string): string {
+  const [y, m] = id.split("-").map(Number);
+  return m === 12 ? `${y + 1}-01` : `${y}-${String(m + 1).padStart(2, "0")}`;
+}
+
+/**
+ * Maps local `money_entries` rows into month blocks (newest first).
+ * `today` is the local-midnight `Date` from `useToday()` (stage 0012):
+ * the current-month id and the "today" day-group label derive from it, so
+ * the month view follows the day rollover without a restart.
+ */
+export function rowsToData(entries: MoneyEntry[], today: Date): Data {
+  const todayIso = localIso(today);
+  const currentMonthId = `${today.getFullYear()}-${String(
+    today.getMonth() + 1,
+  ).padStart(2, "0")}`;
+
+  const byMonth = new Map<string, MoneyEntry[]>();
+  for (const r of entries) {
+    const id = r.date.slice(0, 7); // "YYYY-MM"
+    const arr = byMonth.get(id);
+    if (arr) arr.push(r);
+    else byMonth.set(id, [r]);
+  }
+
+  const monthIds = [...byMonth.keys()].sort((a, b) => (a < b ? 1 : -1));
+
+  const sum = (rows: MoneyEntry[], kind: "in" | "out"): number =>
+    rows.reduce((s, r) => {
+      const isIncome = r.type === "income";
+      if (kind === "in") return s + (isIncome ? r.amountCents : 0);
+      return s + (isIncome ? 0 : r.amountCents);
+    }, 0);
+
+  const pct = (cur: number, prev: number): number | null =>
+    prev > 0 ? +(((cur - prev) / prev) * 100).toFixed(1) : null;
+
+  const months = monthIds.map((id) => {
+    const rows = byMonth.get(id)!;
+    const txs: Tx[] = rows.map((r) => ({
+      id: r.id,
+      iso: r.date,
+      name: r.title,
+      category: r.category,
+      amountCents: r.type === "income" ? r.amountCents : -r.amountCents,
+      note: r.note,
+      createdMs: parseDbDate(r.createdAt).getTime(),
+    }));
+    txs.sort((a, b) =>
+      a.iso === b.iso ? b.createdMs - a.createdMs : a.iso < b.iso ? 1 : -1,
+    );
+
+    const moneyInCents = sum(rows, "in");
+    const moneyOutCents = sum(rows, "out");
+    const prevRows = byMonth.get(prevMonthId(id)) ?? [];
+
+    const isCurrent = id === currentMonthId;
+    return {
+      id,
+      moneyInCents,
+      moneyOutCents,
+      moneyInPct: pct(moneyInCents, sum(prevRows, "in")),
+      moneyOutPct: pct(moneyOutCents, sum(prevRows, "out")),
+      cats: CATEGORIES.map((c) => ({
+        id: c,
+        totalCents: rows.reduce(
+          (s, r) =>
+            s + (r.type !== "income" && r.category === c ? r.amountCents : 0),
+          0,
+        ),
+      })),
+      txs,
+      todayIso: isCurrent ? todayIso : null,
+      current: isCurrent,
+    };
+  });
+
+  return { months, currentMonthId, todayIso };
+}
+
+/** Zero block for a month with no rows (the stepper can walk into it). */
+function emptyMonth(
+  id: string,
+  currentMonthId: string,
+  todayIso: string,
+): MonthData {
+  const isCurrent = id === currentMonthId;
+  return {
+    id,
+    moneyInCents: 0,
+    moneyOutCents: 0,
+    moneyInPct: null,
+    moneyOutPct: null,
+    cats: CATEGORIES.map((c) => ({ id: c, totalCents: 0 })),
+    txs: [],
+    todayIso: isCurrent ? todayIso : null,
+    current: isCurrent,
+  };
+}
 
 // ─── Derived data ───────────────────────────────────────────────────────────
 
@@ -592,7 +516,7 @@ function dayLabelFor(
   if (month.todayIso) {
     const y = new Date(`${month.todayIso}T12:00:00`);
     y.setDate(y.getDate() - 1);
-    const yIso = y.toISOString().slice(0, 10);
+    const yIso = localIso(y);
     if (iso === yIso) return t("money_yesterday");
   }
   return fmt.dayLabel(new Date(`${iso}T12:00:00`));
@@ -600,44 +524,48 @@ function dayLabelFor(
 
 // ─── Screen ─────────────────────────────────────────────────────────────────
 
-export default function TransactionHistoryPattern({
-  data = SAMPLE,
-  on = {},
-}: Props) {
+export default function TransactionHistoryPattern({ data, on = {} }: Props) {
   const pal = usePalette();
   const { t } = useLocale();
   const fmt = useFmt();
-  const signed = useMemo(() => makeSigned(fmt.tag), [fmt.tag]);
+  const signed = useMemo(
+    () => makeSigned(fmt.tag, fmt.currency),
+    [fmt.tag, fmt.currency],
+  );
   const insets = useSafeAreaInsets();
 
-  const [monthIdx, setMonthIdx] = useState(data.startMonthIndex ?? 0);
+  const [cursorId, setCursorId] = useState(data.currentMonthId);
   const [tab, setTab] = useState<Tab>("all");
   const [catSel, setCatSel] = useState<Category | null>(null);
   const [query, setQuery] = useState("");
   const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [sheet, setSheet] = useState<
+    { mode: "add" } | { mode: "edit"; tx: Tx } | null
+  >(null);
 
-  const month = data.months[monthIdx];
-  // `months` is ordered newest-first: "previous month" = older = next index,
-  // "next month" = newer = previous index (disabled on the current month).
-  const canPrev = monthIdx < data.months.length - 1;
-  const canNext = !month.current && monthIdx > 0;
+  // The month block under the stepper: a data month, or a zero block for
+  // an empty calendar month the user walked into.
+  const month = useMemo<MonthData>(() => {
+    const m = data.months.find((x) => x.id === cursorId);
+    return m ?? emptyMonth(cursorId, data.currentMonthId, data.todayIso);
+  }, [data, cursorId]);
 
-  const switchMonth = useCallback(
-    (idx: number) => {
-      if (idx < 0 || idx >= data.months.length) return;
-      setMonthIdx(idx);
-      setTab("all");
-      setCatSel(null);
-      setQuery("");
-      setExpandedId(null);
-    },
-    [data.months.length],
-  );
+  const canNext = cursorId < data.currentMonthId;
 
-  const { onBack, onExport, onSplit, onRepeat, onReport } = on;
+  const switchMonth = useCallback((id: string | null) => {
+    if (!id) return;
+    setCursorId(id);
+    setTab("all");
+    setCatSel(null);
+    setQuery("");
+    setExpandedId(null);
+    setSheet(null);
+  }, []);
+
+  const { onBack, onExport, onAdd, onUpdate, onDelete } = on;
 
   // Stubbed reference actions (no-ops in the preview too): wired actions
-  // are called, otherwise the app's "coming soon" alert (stage-3 convention).
+  // are called, otherwise the app's "coming soon" alert.
   const onBackTap = () => {
     if (onBack) onBack();
     else Alert.alert(t("app_name"), t("coming_soon"));
@@ -646,27 +574,39 @@ export default function TransactionHistoryPattern({
     if (onExport) onExport(month);
     else Alert.alert(t("app_name"), t("coming_soon"));
   };
-  const onSplitTap = useCallback(
+
+  // ── add / edit / delete (route-provided, local-first) ──
+
+  const openAdd = useCallback(() => setSheet({ mode: "add" }), []);
+
+  const openEdit = useCallback((tx: Tx) => setSheet({ mode: "edit", tx }), []);
+
+  const handleDelete = useCallback(
     (tx: Tx) => {
-      if (onSplit) onSplit(tx);
-      else Alert.alert(t("app_name"), t("coming_soon"));
+      if (onDelete) onDelete(tx);
+      setExpandedId(null);
+      setSheet(null);
     },
-    [onSplit, t],
+    [onDelete],
   );
-  const onRepeatTap = useCallback(
-    (tx: Tx) => {
-      if (onRepeat) onRepeat(tx);
-      else Alert.alert(t("app_name"), t("coming_soon"));
-    },
-    [onRepeat, t],
-  );
-  const onReportTap = useCallback(
-    (tx: Tx) => {
-      if (onReport) onReport(tx);
-      else Alert.alert(t("app_name"), t("coming_soon"));
-    },
-    [onReport, t],
-  );
+
+  // ── keyboard tracking (the add sheet lifts above the IME) ──
+
+  const [kbTop, setKbTop] = useState<number | null>(null);
+  useEffect(() => {
+    // RN 0.88 on Android emits keyboardDidShow from the IME insets once the
+    // layout has applied; `screenY` = the system's visible-window bottom =
+    // the keyboard top (window y, DIPs) — the line the sheet fills down to
+    // (stage-0006 convention from nutrition-log.tsx).
+    const show = Keyboard.addListener("keyboardDidShow", (e) =>
+      setKbTop(e.endCoordinates.screenY),
+    );
+    const hide = Keyboard.addListener("keyboardDidHide", () => setKbTop(null));
+    return () => {
+      show.remove();
+      hide.remove();
+    };
+  }, []);
 
   // ── filtering & grouping ──
 
@@ -679,17 +619,11 @@ export default function TransactionHistoryPattern({
       if (tab === "expenses" && tx.amountCents >= 0) continue;
       if (catSel && tx.category !== catSel) continue;
       if (q) {
-        const meta = t(tx.metaKey).toLowerCase();
-        const badge =
-          tx.badge === "pending"
-            ? t("money_pending")
-            : tx.badge === "refund"
-              ? t("money_refund")
-              : "";
+        const meta = t(CAT_LABEL[tx.category]).toLowerCase();
         if (
           !tx.name.toLowerCase().includes(q) &&
           !meta.includes(q) &&
-          !badge.toLowerCase().includes(q)
+          !(tx.note ?? "").toLowerCase().includes(q)
         )
           continue;
       }
@@ -740,17 +674,25 @@ export default function TransactionHistoryPattern({
           pal={pal}
           signed={signed}
           expandedId={expandedId}
-          onToggle={(id) =>
-            setExpandedId((cur) => (cur === id ? null : id))
-          }
-          onSplit={onSplitTap}
-          onRepeat={onRepeatTap}
-          onReport={onReportTap}
+          onToggle={(id) => setExpandedId((cur) => (cur === id ? null : id))}
+          onEdit={openEdit}
+          onDelete={handleDelete}
         />,
       );
     }
     return list;
-  }, [groups, month, tab, catSel, query, pal, expandedId, signed, onSplitTap, onRepeatTap, onReportTap]);
+  }, [
+    groups,
+    month,
+    tab,
+    catSel,
+    query,
+    pal,
+    expandedId,
+    signed,
+    openEdit,
+    handleDelete,
+  ]);
 
   return (
     <View className="flex-1" style={{ backgroundColor: pal.pageBg }}>
@@ -783,9 +725,10 @@ export default function TransactionHistoryPattern({
           <GButton
             size="icon"
             onPress={onExportTap}
-            accessibilityLabel={
-              t("money_export").replace("{month}", t(month.labelKey))
-            }
+            accessibilityLabel={t("money_export").replace(
+              "{month}",
+              fmt.monthLabel(month.id),
+            )}
             className="h-10 w-10 rounded-full"
             style={{ backgroundColor: pal.card }}
           >
@@ -798,25 +741,21 @@ export default function TransactionHistoryPattern({
         >
           <GButton
             size="icon"
-            disabled={!canPrev}
-            onPress={() => switchMonth(monthIdx + 1)}
+            onPress={() => switchMonth(prevMonthId(cursorId))}
             accessibilityLabel={t("money_prev_month")}
             className="h-[34px] w-[34px] rounded-full"
           >
-            <ChevronLeft
-              size={22}
-              color={canPrev ? pal.strong : pal.faint}
-            />
+            <ChevronLeft size={22} color={pal.strong} />
           </GButton>
           <RNText
             style={{ color: pal.strong, fontSize: 16, fontWeight: "700" }}
           >
-            {t(month.labelKey)}
+            {fmt.monthLabel(month.id)}
           </RNText>
           <GButton
             size="icon"
             disabled={!canNext}
-            onPress={() => switchMonth(monthIdx - 1)}
+            onPress={() => switchMonth(nextMonthId(cursorId))}
             accessibilityLabel={t("money_next_month")}
             className="h-[34px] w-[34px] rounded-full"
           >
@@ -830,18 +769,59 @@ export default function TransactionHistoryPattern({
       </View>
 
       {/*
-        key on the month: switching months re-mounts the whole body (scroll
-        resets to the top, stat count-ups replay) — like the reference.
+        key on the month id: switching months re-mounts the whole body
+        (scroll resets to the top, stat count-ups replay) — like the
+        reference. Android 15+ (targetSdk 36) does not resize the window
+        for the IME — the KAV (behavior "height") shrinks the viewport
+        instead, so the search field and the day list keep working while
+        the keyboard is up.
       */}
-      <ScrollView
-        key={month.id}
-        className="flex-1"
-        contentContainerStyle={{ paddingBottom: insets.bottom + 24 }}
-        stickyHeaderIndices={stickyIndices}
-        showsVerticalScrollIndicator={false}
+      <KeyboardAvoidingView
+        style={{ flex: 1 }}
+        behavior={Platform.OS === "ios" ? "padding" : "height"}
       >
-        {children}
-      </ScrollView>
+        <ScrollView
+          key={month.id}
+          className="flex-1"
+          contentContainerStyle={{ paddingBottom: insets.bottom + 24 }}
+          stickyHeaderIndices={stickyIndices}
+          keyboardShouldPersistTaps="handled"
+          showsVerticalScrollIndicator={false}
+        >
+          {children}
+        </ScrollView>
+      </KeyboardAvoidingView>
+
+      {/* add button (stage 0014) */}
+      <GButton
+        size="icon"
+        onPress={openAdd}
+        accessibilityLabel={t("money_add")}
+        className="absolute h-14 w-14 items-center justify-center rounded-full"
+        style={{
+          right: 20,
+          bottom: 24,
+          backgroundColor: pal.card,
+          borderWidth: 1,
+          borderColor: pal.hairline,
+        }}
+      >
+        <Plus size={24} color={pal.strong} strokeWidth={2.4} />
+      </GButton>
+
+      <MoneySheet
+        open={sheet != null}
+        pal={pal}
+        topInset={insets.top}
+        kbTop={kbTop}
+        editing={sheet?.mode === "edit" ? sheet.tx : null}
+        onClose={() => setSheet(null)}
+        onSubmit={(draft) => {
+          if (sheet?.mode === "edit") onUpdate?.(sheet.tx, draft);
+          else onAdd?.(draft);
+          setSheet(null);
+        }}
+      />
     </View>
   );
 }
@@ -872,6 +852,12 @@ function TopBlock({
   const { t } = useLocale();
   const fmt = useFmt();
 
+  // "к нояб." / "vs Nov" — the previous calendar month's short name.
+  const vsLabel = t("money_vs_prev").replace(
+    "{m}",
+    fmt.monthShort(prevMonthId(month.id)),
+  );
+
   return (
     <View style={{ marginBottom: 4 }}>
       <View className="flex-row px-5" style={{ marginTop: 4, gap: 12 }}>
@@ -879,7 +865,7 @@ function TopBlock({
           label={t("money_in")}
           cents={month.moneyInCents}
           pct={month.moneyInPct}
-          vsKey={month.vsKey}
+          vsLabel={vsLabel}
           pal={pal}
           kind="in"
         />
@@ -887,18 +873,19 @@ function TopBlock({
           label={t("money_out")}
           cents={month.moneyOutCents}
           pct={month.moneyOutPct}
-          vsKey={month.vsKey}
+          vsLabel={vsLabel}
           pal={pal}
           kind="out"
         />
       </View>
 
-      {/* category card */}
+      {/* category card — the five chips share ONE row (flex: 1 each, user
+          feedback post-device-pass: the 62 dp fixed width wrapped the fifth
+          chip on ~360 dp screens) */}
       <View className="px-5" style={{ marginTop: 12 }}>
         <View
-          className="justify-between rounded-[22px]"
+          className="rounded-[22px]"
           style={{
-            height: 123,
             backgroundColor: pal.card,
             padding: 16,
           }}
@@ -917,12 +904,12 @@ function TopBlock({
               </RNText>
             )}
           </View>
-          <View className="flex-row justify-center">
+          <View className="flex-row mt-3" style={{ gap: 4 }}>
             {month.cats.map((c) => (
               <CategoryChip
                 key={c.id}
                 cat={c}
-                valueLabel={fmt.moneyInt(c.totalDollars)}
+                valueLabel={fmt.moneyInt(Math.round(c.totalCents / 100))}
                 selected={catSel === c.id}
                 pal={pal}
                 onPress={() => onCat(catSel === c.id ? null : c.id)}
@@ -1009,12 +996,13 @@ function CatHint({
 }) {
   const { t } = useLocale();
   const c = month.cats.find((x) => x.id === cat);
-  const pct = c
-    ? Math.round((c.totalDollars / (month.moneyOutCents / 100)) * 100)
-    : 0;
+  const pct =
+    c && month.moneyOutCents > 0
+      ? Math.round((c.totalCents / month.moneyOutCents) * 100)
+      : 0;
   return (
     <RNText style={{ color: pal.strong, fontSize: 12.5, fontWeight: "600" }}>
-      {t(c ? c.labelKey : CAT_LABEL[cat])} · {pct}%
+      {t(CAT_LABEL[cat])} · {pct}%
     </RNText>
   );
 }
@@ -1026,7 +1014,7 @@ function CategoryChip({
   pal,
   onPress,
 }: {
-  cat: { id: Category; labelKey: string; totalDollars: number };
+  cat: { id: Category; totalCents: number };
   valueLabel: string;
   selected: boolean;
   pal: Palette;
@@ -1036,9 +1024,9 @@ function CategoryChip({
   return (
     <GPressable
       onPress={onPress}
-      accessibilityLabel={`${t(cat.labelKey)} ${valueLabel}`}
+      accessibilityLabel={`${t(CAT_LABEL[cat.id])} ${valueLabel}`}
       style={{
-        width: 67,
+        flex: 1,
         height: 43,
         borderRadius: 12,
         backgroundColor: selected ? pal.nested : "transparent",
@@ -1066,7 +1054,7 @@ function CategoryChip({
           marginTop: 1,
         }}
       >
-        {t(cat.labelKey)}
+        {t(CAT_LABEL[cat.id])}
       </RNText>
     </GPressable>
   );
@@ -1078,18 +1066,17 @@ function StatCard({
   label,
   cents,
   pct,
-  vsKey,
+  vsLabel,
   pal,
   kind,
 }: {
   label: string;
   cents: number;
-  pct: number;
-  vsKey: string;
+  pct: number | null;
+  vsLabel: string;
   pal: Palette;
   kind: "in" | "out";
 }) {
-  const { t } = useLocale();
   const fmt = useFmt();
   const animated = useCountUp(cents);
   const color = kind === "in" ? pal.green : pal.red;
@@ -1127,15 +1114,17 @@ function StatCard({
       >
         {fmt.money(Math.round(animated))}
       </RNText>
-      <View className="flex-row items-center" style={{ marginTop: 4, gap: 3 }}>
-        <ArrowUpRight size={13} color={color} />
-        <RNText style={{ color, fontSize: 12.5, fontWeight: "700" }}>
-          {fmt.pct(pct)}
-        </RNText>
-        <RNText style={{ color: pal.muted, fontSize: 12.5 }}>
-          {t(vsKey)}
-        </RNText>
-      </View>
+      {/* the delta is hidden when the previous month has no data of this
+          kind (nothing to compare) — stage 0014 */}
+      {pct != null ? (
+        <View className="flex-row items-center" style={{ marginTop: 4, gap: 3 }}>
+          <ArrowUpRight size={13} color={color} />
+          <RNText style={{ color, fontSize: 12.5, fontWeight: "700" }}>
+            {fmt.pct(pct)}
+          </RNText>
+          <RNText style={{ color: pal.muted, fontSize: 12.5 }}>{vsLabel}</RNText>
+        </View>
+      ) : null}
     </View>
   );
 }
@@ -1178,25 +1167,23 @@ function DayCard({
   signed,
   expandedId,
   onToggle,
-  onSplit,
-  onRepeat,
-  onReport,
+  onEdit,
+  onDelete,
 }: {
   group: DayGroup;
   pal: Palette;
   signed: (cents: number) => string;
   expandedId: string | null;
   onToggle: (id: string) => void;
-  onSplit: (tx: Tx) => void;
-  onRepeat: (tx: Tx) => void;
-  onReport: (tx: Tx) => void;
+  onEdit: (tx: Tx) => void;
+  onDelete: (tx: Tx) => void;
 }) {
   return (
     <View
       className="mx-5 overflow-hidden rounded-[22px]"
       style={{ backgroundColor: pal.card, marginTop: 4 }}
     >
-      {group.txs.map((tx, i) => (
+      {group.txs.map((tx) => (
         <TxRow
           key={tx.id}
           tx={tx}
@@ -1204,9 +1191,8 @@ function DayCard({
           signed={signed}
           expanded={expandedId === tx.id}
           onToggle={() => onToggle(tx.id)}
-          onSplit={onSplit}
-          onRepeat={onRepeat}
-          onReport={onReport}
+          onEdit={onEdit}
+          onDelete={onDelete}
         />
       ))}
     </View>
@@ -1219,52 +1205,52 @@ function TxRow({
   signed,
   expanded,
   onToggle,
-  onSplit,
-  onRepeat,
-  onReport,
+  onEdit,
+  onDelete,
 }: {
   tx: Tx;
   pal: Palette;
   signed: (cents: number) => string;
   expanded: boolean;
   onToggle: () => void;
-  onSplit: (tx: Tx) => void;
-  onRepeat: (tx: Tx) => void;
-  onReport: (tx: Tx) => void;
+  onEdit: (tx: Tx) => void;
+  onDelete: (tx: Tx) => void;
 }) {
   const { t } = useLocale();
+  const fmt = useFmt();
   const income = tx.amountCents > 0;
-  const tile = TILES[tx.name];
-  const badgeText =
-    tx.badge === "pending" ? t("money_pending") : t("money_refund");
-  const badgeBg = tx.badge === "pending" ? pal.pendingBg : pal.refundBg;
-  const badgeColor =
-    tx.badge === "pending" ? pal.pendingText : pal.refundText;
+  const Icon = CAT_ICON[tx.category];
+
+  // The time is the LOCAL clock time of `createdAt` — shown only when the
+  // entry was created on its own date. Backdated rows (created via the web
+  // with a past date, or parsed from a phrase with an explicit date) show
+  // the category only: their createdAt is "when it was logged", not "when
+  // it happened".
+  const time =
+    localIso(new Date(tx.createdMs)) === tx.iso ? fmt.time(tx.createdMs) : null;
+
+  const meta = time ? `${t(CAT_LABEL[tx.category])} · ${time}` : t(CAT_LABEL[tx.category]);
 
   return (
     <>
       <GPressable
         className="flex-row items-center"
         style={{ height: 68, paddingHorizontal: 14 }}
-        accessibilityLabel={`${tx.name}, ${signed(tx.amountCents)}, ${t(tx.metaKey)}, ${tx.time}${tx.badge ? `, ${badgeText}` : ""}`}
+        accessibilityLabel={`${tx.name}, ${signed(tx.amountCents)}, ${meta}`}
         accessibilityState={{ expanded }}
         onPress={onToggle}
       >
-        {tx.person ? (
-          <PersonTile pal={pal} name={tx.name} />
-        ) : (
-          <View
-            className="items-center justify-center"
-            style={{
-              width: 44,
-              height: 44,
-              borderRadius: 14,
-              backgroundColor: tile?.color ?? pal.nested,
-            }}
-          >
-            {tile ? <tile.icon size={20} color="#FFFFFF" /> : null}
-          </View>
-        )}
+        <View
+          className="items-center justify-center"
+          style={{
+            width: 44,
+            height: 44,
+            borderRadius: 14,
+            backgroundColor: tileColor(tx.name),
+          }}
+        >
+          <Icon size={20} color="#FFFFFF" />
+        </View>
         <View className="flex-1" style={{ marginLeft: 12, marginRight: 8 }}>
           <RNText
             numberOfLines={1}
@@ -1281,7 +1267,7 @@ function TxRow({
             numberOfLines={1}
             style={{ color: pal.muted, fontSize: 13, marginTop: 2 }}
           >
-            {t(tx.metaKey)} · {tx.time}
+            {meta}
           </RNText>
         </View>
         <View className="items-end justify-center">
@@ -1295,92 +1281,44 @@ function TxRow({
           >
             {signed(tx.amountCents)}
           </RNText>
-          {tx.badge ? (
-            <View
-              style={{
-                marginTop: 3,
-                borderRadius: 6,
-                backgroundColor: badgeBg,
-                paddingHorizontal: 6,
-                paddingVertical: 2,
-              }}
-            >
-              <RNText
-                style={{
-                  color: badgeColor,
-                  fontSize: 10.5,
-                  fontWeight: "700",
-                  letterSpacing: 0.2,
-                }}
-              >
-                {badgeText}
-              </RNText>
-            </View>
-          ) : null}
         </View>
       </GPressable>
       {expanded ? (
-        <TxDetail
-          tx={tx}
-          pal={pal}
-          onSplit={() => onSplit(tx)}
-          onRepeat={() => onRepeat(tx)}
-          onReport={() => onReport(tx)}
-        />
+        <TxDetail tx={tx} pal={pal} onEdit={() => onEdit(tx)} onDelete={() => onDelete(tx)} />
       ) : null}
     </>
   );
 }
 
-function PersonTile({ pal, name }: { pal: Palette; name: string }) {
-  const initials = useMemo(() => {
-    const parts = name.split(" ");
-    return (parts[0][0] + (parts[1]?.[0] ?? "")).toUpperCase();
-  }, [name]);
-  return (
-    <View
-      className="items-center justify-center"
-      style={{
-        width: 44,
-        height: 44,
-        borderRadius: 22,
-        backgroundColor: pal.personTile,
-      }}
-    >
-      <RNText
-        style={{ color: pal.strong, fontSize: 13, fontWeight: "700" }}
-      >
-        {initials}
-      </RNText>
-    </View>
-  );
-}
-
-// ─── Expanded detail ────────────────────────────────────────────────────────
+// ─── Expanded detail (stage 0014: date + category + note + edit/delete) ────
 
 function TxDetail({
   tx,
   pal,
-  onSplit,
-  onRepeat,
-  onReport,
+  onEdit,
+  onDelete,
 }: {
   tx: Tx;
   pal: Palette;
-  onSplit: () => void;
-  onRepeat: () => void;
-  onReport: () => void;
+  onEdit: () => void;
+  onDelete: () => void;
 }) {
   const { t } = useLocale();
   const fmt = useFmt();
-  const dateLabel = `${fmt.dayLabel(new Date(`${tx.iso}T12:00:00`))} · ${tx.time}`;
+  // two-tap confirm (Food convention): the first tap arms the delete, the
+  // second fires. The component unmounts when the card collapses, which
+  // disarms the state automatically.
+  const [confirming, setConfirming] = useState(false);
+
+  const time =
+    localIso(new Date(tx.createdMs)) === tx.iso ? fmt.time(tx.createdMs) : null;
+  const baseDate = fmt.dayLabel(new Date(`${tx.iso}T12:00:00`));
 
   const rows: [string, string][] = [
-    [t("date"), dateLabel],
-    [t("money_paid_with"), t(tx.detail.paidWithKey)],
-    [t("money_reference"), tx.detail.reference],
+    [t("date"), time ? `${baseDate} · ${time}` : baseDate],
+    [t("money_category"), t(CAT_LABEL[tx.category])],
   ];
-  if (tx.detail.noteKey) rows.push([t("note"), t(tx.detail.noteKey)]);
+  if (tx.note) rows.push([t("note"), tx.note]);
 
   return (
     <Animated.View
@@ -1416,43 +1354,443 @@ function TxDetail({
       <View className="flex-row gap-2">
         <GButton
           size="icon"
-          onPress={onSplit}
-          accessibilityLabel={t("money_split")}
+          onPress={onEdit}
+          accessibilityLabel={t("edit")}
           className="flex-1 h-[40px] rounded-[14px]"
           style={{ backgroundColor: pal.nested }}
         >
           <GButtonText
             style={{ color: pal.strong, fontSize: 14, fontWeight: "600" }}
           >
-            {t("money_split")}
+            {t("edit")}
           </GButtonText>
         </GButton>
         <GButton
           size="icon"
-          onPress={onRepeat}
-          accessibilityLabel={t("money_repeat")}
+          onPress={() => (confirming ? onDelete() : setConfirming(true))}
+          accessibilityLabel={
+            confirming ? t("money_delete_confirm") : t("delete")
+          }
           className="flex-1 h-[40px] rounded-[14px]"
-          style={{ backgroundColor: pal.nested }}
+          style={{
+            backgroundColor: confirming ? pal.red : pal.nested,
+          }}
         >
           <GButtonText
-            style={{ color: pal.strong, fontSize: 14, fontWeight: "600" }}
+            style={{
+              color: confirming ? "#FFFFFF" : pal.strong,
+              fontSize: 14,
+              fontWeight: "600",
+            }}
           >
-            {t("money_repeat")}
+            {confirming ? t("money_delete_confirm") : t("delete")}
           </GButtonText>
         </GButton>
       </View>
-      <GButton
-        size="sm"
-        onPress={onReport}
-        accessibilityLabel={t("money_report")}
-        className="self-center"
-      >
-        <GButtonText
-          style={{ color: pal.muted, fontSize: 13.5, fontWeight: "500" }}
-        >
-          {t("money_report")}
-        </GButtonText>
-      </GButton>
     </Animated.View>
+  );
+}
+
+// ─── Sheet shell (gluestack Overlay + Reanimated motion) ────────────────────
+// The gluestack BottomSheet build requires @gorhom/bottom-sheet (a native
+// module, not installed here). The sheet shell (spring + drag + backdrop)
+// is custom — the same idiom as the Food pattern's sheet; the overlay
+// primitive it sits on is gluestack's `Overlay` (mounted at the root).
+// Sheets stay mounted through their close animation, so the parent keeps
+// them rendered and toggles `open`.
+
+function Sheet({
+  open,
+  onClose,
+  pal,
+  header,
+  children,
+  bottom,
+}: {
+  open: boolean;
+  onClose: () => void;
+  pal: Palette;
+  header: React.ReactNode;
+  children: React.ReactNode;
+  /**
+   * offset from the screen bottom (the gluestack Overlay is full-screen
+   * absolute, so screen coordinates). While the IME is up the sheet lifts
+   * its bottom edge to the keyboard top, so the form stays visible.
+   */
+  bottom?: number;
+}) {
+  const [mounted, setMounted] = useState(open);
+  const heightRef = useSharedValue(640);
+  const offset = useSharedValue(760); // 0 = fully open
+  const backdrop = useSharedValue(0);
+  const drag = useSharedValue(0);
+
+  // Mount on open, adjusted during render (the close path unmounts from the
+  // timer below, after the exit animation finishes).
+  if (open && !mounted) {
+    setMounted(true);
+  }
+
+  const closeRef = React.useRef(onClose);
+  useEffect(() => {
+    closeRef.current = onClose;
+  }, [onClose]);
+  const jsClose = React.useCallback(() => {
+    closeRef.current();
+  }, []);
+
+  useEffect(() => {
+    if (open) {
+      const id = requestAnimationFrame(() => {
+        offset.value = withSpring(0, SPRING);
+        backdrop.value = withTiming(1, {
+          duration: 220,
+          easing: Easing.out(Easing.quad),
+        });
+      });
+      return () => cancelAnimationFrame(id);
+    }
+    if (!mounted) return;
+    offset.value = withSpring(heightRef.value, SPRING);
+    backdrop.value = withTiming(0, {
+      duration: 200,
+      easing: Easing.in(Easing.quad),
+    });
+    const id = setTimeout(() => setMounted(false), 420);
+    return () => clearTimeout(id);
+  }, [open, mounted, offset, backdrop, heightRef]);
+
+  const gesture = usePanGesture({
+    onActivate: () => {
+      "worklet";
+      drag.value = 0;
+    },
+    onUpdate: (e) => {
+      "worklet";
+      drag.value = Math.max(0, e.translationY);
+    },
+    onFinalize: () => {
+      "worklet";
+      const dy = drag.value;
+      drag.value = 0;
+      if (dy > 110) runOnJS(jsClose)();
+    },
+  });
+
+  const contentStyle = useAnimatedStyle(() => ({
+    transform: [{ translateY: Math.max(0, offset.value + drag.value) }],
+  }));
+  const backdropStyle = useAnimatedStyle(() => ({ opacity: backdrop.value }));
+
+  if (!mounted) return null;
+
+  return (
+    <Overlay isOpen isKeyboardDismissable={false}>
+      <Animated.View
+        className="absolute inset-0"
+        style={[{ backgroundColor: "rgba(0,0,0,0.55)" }, backdropStyle]}
+      />
+      <Animated.View
+        className="absolute left-0 right-0 bottom-0"
+        style={[
+          {
+            backgroundColor: pal.card,
+            borderTopLeftRadius: 24,
+            borderTopRightRadius: 24,
+            ...(bottom != null ? { bottom } : null),
+          },
+          contentStyle,
+        ]}
+        onLayout={(e) => {
+          heightRef.value = e.nativeEvent.layout.height;
+        }}
+      >
+        <GestureDetector gesture={gesture}>
+          <Animated.View>
+            <View className="items-center" style={{ paddingTop: 8, paddingBottom: 2 }}>
+              <View
+                style={{
+                  width: 36,
+                  height: 4,
+                  borderRadius: 2,
+                  backgroundColor: pal.faint,
+                }}
+              />
+            </View>
+            {header}
+          </Animated.View>
+        </GestureDetector>
+        {children}
+      </Animated.View>
+    </Overlay>
+  );
+}
+
+// ─── Add/edit operation sheet (stage 0014) ─────────────────────────────────
+// Name + amount + expense/income + category + optional note. Date = today
+// (add) / the entry's own date (edit): backdating is done via voice input,
+// which parses explicit dates. Submit is synchronous — the local-first
+// write happens in the route's action, the sheet just hands over the draft.
+
+function MoneySheet({
+  open,
+  pal,
+  topInset,
+  kbTop,
+  editing,
+  onClose,
+  onSubmit,
+}: {
+  open: boolean;
+  pal: Palette;
+  /** safe-area top inset — the header pads to just below the status bar */
+  topInset: number;
+  /** window y of the keyboard top while the IME is open (null = closed) */
+  kbTop: number | null;
+  /** when editing: the row being edited (prefills the form) */
+  editing: Tx | null;
+  onClose: () => void;
+  onSubmit: (draft: MoneyDraft) => void;
+}) {
+  const { t } = useLocale();
+  const fmt = useFmt();
+  const [title, setTitle] = useState("");
+  const [amount, setAmount] = useState("");
+  const [type, setType] = useState<"expense" | "income">("expense");
+  const [category, setCategory] = useState<Category>("other");
+  const [note, setNote] = useState("");
+
+  // Reset / prefill when a new session opens (the sheet stays mounted
+  // across close animations, so `open` is the session boundary).
+  // Adjusting state during render — not an effect — keeps it out of the
+  // commit phase (stage-0008 convention from AddFoodSheet).
+  const [prevOpen, setPrevOpen] = useState(open);
+  if (open !== prevOpen) {
+    setPrevOpen(open);
+    if (open) {
+      setTitle(editing ? editing.name : "");
+      setAmount(editing ? String(Math.abs(editing.amountCents) / 100) : "");
+      setType(editing ? (editing.amountCents > 0 ? "income" : "expense") : "expense");
+      setCategory(editing ? editing.category : "other");
+      setNote(editing?.note ?? "");
+    }
+  }
+
+  // Double-submit guard (stage-0008 device pass): state updates are async,
+  // so a second tap landing before the re-render would pass `canSubmit`
+  // again and submit twice. The ref is checked + set SYNCHRONOUSLY inside
+  // submit, so same-frame double-taps are caught. Reset when a new session
+  // opens. Refs must not be touched during render (eslint), so the reset
+  // lives in an effect — it runs well before any tap could land.
+  const submittedRef = React.useRef(false);
+  React.useEffect(() => {
+    if (open) submittedRef.current = false;
+  }, [open]);
+
+  // Accept both "." and "," as the decimal separator (ru keyboards).
+  const amountNum = Number.parseFloat(amount.replace(",", "."));
+  const canSubmit =
+    title.trim().length > 0 && Number.isFinite(amountNum) && amountNum > 0;
+
+  const submit = () => {
+    if (!canSubmit || submittedRef.current) return;
+    submittedRef.current = true;
+    onSubmit({
+      title: title.trim(),
+      amountCents: Math.round(amountNum * 100),
+      type,
+      category,
+      note: note.trim() ? note.trim() : null,
+      // add: today (local); edit: the entry's own date, unchanged
+      date: editing ? editing.iso : localIso(new Date()),
+    });
+  };
+
+  const inputStyle = {
+    backgroundColor: pal.nested,
+    borderWidth: 1,
+    borderColor: pal.hairline,
+  } as const;
+
+  // Keyboard open → the sheet's bottom edge sits ON the keyboard top, so
+  // the whole form stays above the IME (the screen does not resize on
+  // Android 15+). Closed → the content-sized sheet at the screen bottom.
+  const screenH = Dimensions.get("screen").height;
+  const kbOpen = kbTop != null && kbTop > 100;
+  const sheetBottom = kbOpen ? Math.round(screenH - kbTop) : 0;
+
+  return (
+    <Sheet
+      open={open}
+      onClose={onClose}
+      pal={pal}
+      bottom={sheetBottom}
+      header={
+        <View
+          className="px-4"
+          style={{ marginTop: 10, ...(kbOpen ? { paddingTop: topInset } : null) }}
+        >
+            <View className="flex-row items-center justify-between">
+              <RNText
+                style={{ color: pal.strong, fontSize: 17, fontWeight: "800" }}
+              >
+                {editing ? t("money_edit_title") : t("money_add")}
+              </RNText>
+              <GButton
+                size="icon"
+                onPress={onClose}
+                accessibilityLabel={t("cancel")}
+                className="h-9 w-9 rounded-full"
+                style={{ backgroundColor: pal.nested }}
+              >
+                <X size={16} color={pal.muted} />
+              </GButton>
+            </View>
+
+            {/* expense / income toggle */}
+            <View className="flex-row mt-3" style={{ gap: 8 }}>
+              <GPressable
+                onPress={() => setType("expense")}
+                accessibilityLabel={t("expense")}
+                style={{
+                  flex: 1,
+                  height: 42,
+                  borderRadius: 14,
+                  alignItems: "center",
+                  justifyContent: "center",
+                  backgroundColor:
+                    type === "expense" ? pal.redTint : "transparent",
+                  borderWidth: 1,
+                  borderColor:
+                    type === "expense" ? pal.red : "transparent",
+                }}
+              >
+                <RNText
+                  style={{
+                    color: type === "expense" ? pal.red : pal.muted,
+                    fontSize: 14,
+                    fontWeight: "700",
+                  }}
+                >
+                  {t("expense")}
+                </RNText>
+              </GPressable>
+              <GPressable
+                onPress={() => setType("income")}
+                accessibilityLabel={t("income")}
+                style={{
+                  flex: 1,
+                  height: 42,
+                  borderRadius: 14,
+                  alignItems: "center",
+                  justifyContent: "center",
+                  backgroundColor:
+                    type === "income" ? pal.greenTint : "transparent",
+                  borderWidth: 1,
+                  borderColor:
+                    type === "income" ? pal.green : "transparent",
+                }}
+              >
+                <RNText
+                  style={{
+                    color: type === "income" ? pal.green : pal.muted,
+                    fontSize: 14,
+                    fontWeight: "700",
+                  }}
+                >
+                  {t("income")}
+                </RNText>
+              </GPressable>
+            </View>
+
+            <GInput className="mt-2" style={inputStyle}>
+              <GInputField
+                placeholder={t("money_name_ph")}
+                placeholderTextColor={pal.faint}
+                style={{ color: pal.strong }}
+                value={title}
+                onChangeText={setTitle}
+              />
+            </GInput>
+            <GInput className="mt-2" style={inputStyle}>
+              <GInputSlot>
+                <RNText style={{ color: pal.muted, fontSize: 15 }}>
+                  {fmt.currencySymbol}
+                </RNText>
+              </GInputSlot>
+              <GInputField
+                placeholder="0.00"
+                placeholderTextColor={pal.faint}
+                keyboardType="decimal-pad"
+                style={{ color: pal.strong }}
+                value={amount}
+                onChangeText={setAmount}
+              />
+            </GInput>
+
+            {/* category chips */}
+            <View className="flex-row flex-wrap mt-3" style={{ gap: 6 }}>
+              {CATEGORIES.map((c) => (
+                <GPressable
+                  key={c}
+                  onPress={() => setCategory(c)}
+                  accessibilityLabel={t(CAT_LABEL[c])}
+                  accessibilityState={{ selected: category === c }}
+                  style={{
+                    height: 34,
+                    borderRadius: 12,
+                    paddingHorizontal: 12,
+                    alignItems: "center",
+                    justifyContent: "center",
+                    backgroundColor:
+                      category === c ? pal.nested : "transparent",
+                    borderWidth: 1,
+                    borderColor:
+                      category === c ? pal.strong : "transparent",
+                  }}
+                >
+                  <RNText
+                    style={{
+                      color: category === c ? pal.strong : pal.muted,
+                      fontSize: 13,
+                      fontWeight: "600",
+                    }}
+                  >
+                    {t(CAT_LABEL[c])}
+                  </RNText>
+                </GPressable>
+              ))}
+            </View>
+
+            <GInput className="mt-2" style={inputStyle}>
+              <GInputField
+                placeholder={t("money_note_ph")}
+                placeholderTextColor={pal.faint}
+                style={{ color: pal.strong }}
+                value={note}
+                onChangeText={setNote}
+                multiline
+                maxLength={120}
+              />
+            </GInput>
+          </View>
+      }
+    >
+      <View className="px-4" style={{ paddingTop: 14, paddingBottom: 24 }}>
+          <GButton
+            onPress={submit}
+            disabled={!canSubmit}
+            accessibilityLabel={editing ? t("save") : t("add")}
+            className="h-11 rounded-[14px]"
+            style={{ backgroundColor: pal.strong }}
+          >
+            <GButtonText
+              style={{ color: pal.pageBg, fontSize: 15, fontWeight: "700" }}
+            >
+              {editing ? t("save") : t("add")}
+            </GButtonText>
+          </GButton>
+        </View>
+    </Sheet>
   );
 }

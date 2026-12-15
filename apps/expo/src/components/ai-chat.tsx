@@ -341,6 +341,9 @@ function actionDetail(action: ParsedAction, t: (key: string) => string): string 
   }
   if (action.type === "money") {
     const parts = [String(action.amountCents / 100)];
+    // stage 0014: show the LLM's category so the user can check it before
+    // confirming the action
+    if (action.category) parts.push(t(`money_cat_${action.category}`));
     if (action.date) parts.push(action.date);
     return parts.join(" · ");
   }
