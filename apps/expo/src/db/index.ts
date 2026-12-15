@@ -31,6 +31,18 @@ export function getDb(): MentatDb {
   if (_db) return _db;
   const sqlite = SQLite.openDatabaseSync("mentat.db");
   applyMigrations(sqlite);
+  // Keep foreign-key enforcement OFF on this connection. The local DB
+  // is a replica of the server state — referential integrity is
+  // enforced server-side (the server connection runs
+  // `PRAGMA foreign_keys = ON`), and the sync pull inserts rows for
+  // users that have NO local `users` row (the login flow only stores
+  // the token, it never writes to the DB). With FK enforcement on,
+  // every pulled insert would throw SQLITE_CONSTRAINT after the
+  // pull's deletes had already run, wiping the local tables without
+  // restoring them (stage-0013 incident: the 0003 table-rebuild
+  // migration ends with `PRAGMA foreign_keys=ON`, which flipped the
+  // connection's state and made the user's data "disappear").
+  sqlite.execSync("PRAGMA foreign_keys = OFF");
   _db = drizzle(sqlite, { schema: clientSchema });
   return _db;
 }

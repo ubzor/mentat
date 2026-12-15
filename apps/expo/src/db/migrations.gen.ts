@@ -11,5 +11,13 @@ export const migrations = [
   {
     "id": "0002_cynical_the_hood",
     "sql": "CREATE TABLE `health_entries` (\n\t`id` text PRIMARY KEY NOT NULL,\n\t`user_id` text NOT NULL,\n\t`kind` text NOT NULL,\n\t`date` text NOT NULL,\n\t`slot` text NOT NULL,\n\t`systolic` integer,\n\t`diastolic` integer,\n\t`bpm` integer,\n\t`weight_kg` real,\n\t`med_id` text,\n\t`med_name` text,\n\t`recorded_at` text,\n\t`created_at` text DEFAULT (datetime('now')) NOT NULL,\n\t`updated_at` text DEFAULT (datetime('now')) NOT NULL,\n\tFOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE cascade\n);\n--> statement-breakpoint\nCREATE INDEX `health_user_id_idx` ON `health_entries` (`user_id`);--> statement-breakpoint\nCREATE INDEX `health_user_date_idx` ON `health_entries` (`user_id`,`date`);--> statement-breakpoint\nCREATE TABLE `meds` (\n\t`id` text PRIMARY KEY NOT NULL,\n\t`user_id` text NOT NULL,\n\t`name` text NOT NULL,\n\t`qty` integer DEFAULT 1 NOT NULL,\n\t`unit` text DEFAULT 'tablet' NOT NULL,\n\t`amount` text,\n\t`slot` text NOT NULL,\n\t`time` text NOT NULL,\n\t`created_at` text DEFAULT (datetime('now')) NOT NULL,\n\t`updated_at` text DEFAULT (datetime('now')) NOT NULL,\n\tFOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE cascade\n);\n--> statement-breakpoint\nCREATE INDEX `meds_user_id_idx` ON `meds` (`user_id`);"
+  },
+  {
+    "id": "0003_careless_stick",
+    "sql": "PRAGMA foreign_keys=OFF;--> statement-breakpoint\nCREATE TABLE `__new_meds` (\n\t`id` text PRIMARY KEY NOT NULL,\n\t`user_id` text NOT NULL,\n\t`name` text NOT NULL,\n\t`qty` real DEFAULT 1 NOT NULL,\n\t`unit` text DEFAULT 'tablet' NOT NULL,\n\t`amount` text,\n\t`slot` text NOT NULL,\n\t`time` text NOT NULL,\n\t`created_at` text DEFAULT (datetime('now')) NOT NULL,\n\t`updated_at` text DEFAULT (datetime('now')) NOT NULL,\n\tFOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE cascade\n);\n--> statement-breakpoint\nINSERT INTO `__new_meds`(\"id\", \"user_id\", \"name\", \"qty\", \"unit\", \"amount\", \"slot\", \"time\", \"created_at\", \"updated_at\") SELECT \"id\", \"user_id\", \"name\", \"qty\", \"unit\", \"amount\", \"slot\", \"time\", \"created_at\", \"updated_at\" FROM `meds`;--> statement-breakpoint\nDROP TABLE `meds`;--> statement-breakpoint\nALTER TABLE `__new_meds` RENAME TO `meds`;--> statement-breakpoint\nPRAGMA foreign_keys=ON;--> statement-breakpoint\nCREATE INDEX `meds_user_id_idx` ON `meds` (`user_id`);"
+  },
+  {
+    "id": "0004_dizzy_the_hunter",
+    "sql": "ALTER TABLE `meds` ADD `stock_count` real;"
   }
 ] as const;

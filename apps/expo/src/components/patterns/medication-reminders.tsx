@@ -1,57 +1,96 @@
 /**
- * "Health log" — the Health tab on REAL data (stage 0011).
+ * "Health log" — the Health tab on REAL data (stage 0011; the medication
+ * half reworked in stage 0013).
  *
  * Stage 0009 rebuilt the gluestack "Medication reminders" pattern screen
  * as a faithful native reconstruction (sample data, reference palette,
  * med-shape glyphs — the recorded reference lives in
  * `docs/stages/0009-health-medication-reminders/task.md`). Stage 0011
  * reworks that file IN PLACE, the same way stage 0006 reworked
- * `nutrition-log.tsx`: the screen now runs on the user's real data —
+ * `nutrition-log.tsx`: the screen now runs on the user's real data.
+ * Stage 0013 reworks the MEDICATION half around the user's real
+ * routine — meds of one time window are taken together, so they are
+ * shown and marked together:
  *
- *  - a Food-style **7-day week strip** (last day = today, tap to switch);
- *  - three daily sections in the user's routine order:
- *      Утро            — weight → blood pressure → pulse → meds
- *      За 2 часа до сна — meds
- *      Перед сном      — blood pressure → pulse → meds
- *  - **vitals rows** (blood pressure = 2 numbers, pulse = 1, weight = 1)
- *    as ONE line: icon + name + the value pinned to the right edge. An
- *    UNRECORDED vital on an editable day sits in an inline one-line
- *    input (BP = "sys / dia" fields) with an OK button: type → OK → the
- *    local-first logVital (outbox → server) + the top toast; out-of-
- *    range input → the validation message as a top toast. Once saved
- *    the form is GONE — a recorded vital shows the plain value on the
- *    greenish "saved" background tint and a tap does nothing (the
- *    value is final). Weight shows the delta vs. the previous
- *    measurement (red ▲ up / green ▼ down + the difference);
- *  - **med rows** in the stage-0009 MedRow design (glyph chip, name,
- *    "N tablets · dose", planned-time chip, taken/pending states,
- *    plus-circle = mark taken, emerald check = undo);
- *  - the **med regimen is user-managed**: each section has a dashed
- *    "Add medication" row; tapping a med row opens its edit form
- *    (name / qty / unit / dose / time + Delete);
- *  - the **"late evening" rule**: while the local time is < 06:00 the
- *    evening + bedtime sections of the PREVIOUS day stay editable — a
- *    late night's doses and measurements belong to the previous day
- *    (the user goes to bed after midnight).
+ *  - **med grouping per slot**: ALL meds of a slot live in ONE card
+ *    (one background) marked by ONE checkbox — "took the whole window's
+ *    pills". Checking it logs a dose event for EVERY med of the slot
+ *    (the DB keeps per-med events for history / dots / counters). A
+ *    fully taken card shows the recorded-vital `emeraldTint`
+ *    background — the same highlight as a saved vital (tint only, no
+ *    green border). User-feedback round: once the window is marked
+ *    taken the checkbox DISAPPEARS (nothing left to edit — the
+ *    emeraldTint card is the "taken" signal); `onDoseUndo` stays in
+ *    the contract but the UI never offers unmarking.
+ *    The card is a VitalRow-style HEADER row (bottle-with-cross icon
+ *    chip + "Приём препаратов" + the checkbox on the right, opposite
+ *    the label) over the med list (name left, dose icons right); the
+ *    group counts as ONE item in the section counter (Утро = weight +
+ *    BP + pulse + group).
+ *  - **dose icons instead of "N capsules" text**: one icon per whole
+ *    unit, a half icon / quarter icon for 0.5 / 0.25 (`meds.qty` is
+ *    fractional since stage 0013). The planned-time chip is GONE —
+ *    the section already says when to take them. User-feedback round:
+ *    ONE uniform glyph for every med — an amber (#F59E0B) circle
+ *    (26 dp), whole = filled disc + a vertical score line (a tablet's
+ *    groove), half = half filled + dashed outline, quarter = quarter
+ *    filled + dashed outline (the stage-0009 4-shape × 6-colour
+ *    per-id set was dropped; a round-6 dashed-cross variant of the
+ *    quarter glyph was tried and reverted in round 7).
+ *  - **page edit mode**: regimen management is behind an explicit
+ *    header button ("Редактировать" ↔ "Готово"). VIEW mode (default):
+ *    no "Add medication" rows, tapping a med does nothing. EDIT mode:
+ *    the dashed add-med rows appear in the date-editable sections and
+ *    tapping a med opens its edit form (accordion inside the group
+ *    card). The "late evening" date rule is unchanged. Round 6: the
+ *    button is icon-only (a "график" stub chip + the edit icon —
+ *    pencil since round 7, the gear was replaced on the user's
+ *    request). Round 7 tried a FIXED header (eyebrow + day title +
+ *    buttons + the 7-day strip pinned above the scroll area) —
+ *    REVERTED in round 8 on the user's request ("вернём как было
+ *    изначально, без закреплённого хедера"); the page scrolls as a
+ *    whole again (round-6 layout), with the round-6/7 icon-only
+ *    header buttons kept.
+ *
+ * Kept from stage 0011: the Food-style 7-day week strip (last day =
+ * today, tap to switch); the three daily sections in the user's
+ * routine order (Утро — weight → blood pressure → pulse → meds; За 2
+ * часа до сна — meds; Перед сном — blood pressure → pulse → meds); the
+ * one-line **vitals rows** (icon + name + the value pinned to the
+ * right edge; an UNRECORDED vital on an editable day sits in an inline
+ * one-line input with an OK button — stage 0013 removed the field
+ * placeholders; once saved the form is GONE and the plain value sits
+ * on the greenish "saved" tint; weight shows the delta vs. the
+ * previous measurement, red ▲ / green ▼); the **"late evening" rule**
+ * (while the local time is < 06:00 the previous day's evening +
+ * bedtime stay editable — a late night belongs to the previous day).
  *
  * Data/Actions contract (stage-6 convention): the screen receives
  * `Data` (7 days + the regimen + the lateEvening flag) mapped from the
  * local `health_entries` / `meds` DB rows by `rowsToData`, and writes
  * back through the local-first data layer (`on*` actions, see
- * `src/app/(tabs)/health.tsx`). On its own (no `data`/`on`) it runs on a
- * small SAMPLE with unwired actions → the app's "coming soon" alert.
+ * `src/app/(tabs)/health.tsx`) — the slot checkbox loops the per-med
+ * `onDoseTaken`; `onDoseUndo` remains in the contract but the UI no
+ * longer offers unmarking (the checkbox disappears once taken, see
+ * above). `onSync` pushes the outbox to the server after every write —
+ * the screen shows the top success notification ONLY when the server
+ * acknowledged (user-feedback round), the retry-warning otherwise.
+ * On its own
+ * (no `data`/`on`) it runs on a small SAMPLE
+ * with unwired actions → the app's "coming soon" alert.
  *
  * Kept from the stage-0009 reconstruction: the reference's own emerald
- * palette (hardcoded light/dark, the hero's dark-emerald idea replaced
- * by plain surfaces), the med-shape SVG glyphs (capsule / tablet /
- * inhaler / bottle), the SectionHeader and the MedRow visual language.
+ * palette (hardcoded light/dark, plain surfaces), the SectionHeader.
  * Dropped: the Refills card, the out-of-stock banner, the next-dose
- * countdown card, the streak pill, the hero progress ring, the bell.
+ * countdown card, the streak pill, the hero progress ring, the bell,
+ * the per-med plus-circle (→ the slot-group checkbox), the "N units ·
+ * dose" text line (→ dose icons), the planned-time chip, and — in the
+ * stage-0013 user-feedback round — the reference's multi-colour
+ * med-shape glyphs (→ the single uniform amber circle, see above).
  *
- * react-native-svg for the med-shape glyphs; Reanimated for the
- * accordion clip + the day-switch fade; gluestack-ui v5 components
- * (GButton, GInput, GPressable, GToast) where they can express the
- * reference.
+ * react-native-svg for the dose glyphs; Reanimated for the accordion
+ * clip + the day-switch fade; gluestack-ui v5 components (GButton,
+ * GInput, GPressable, GToast) where they can express the reference.
  */
 import {
   GButton,
@@ -82,10 +121,12 @@ import {
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import {
+  ChartLine,
   Gauge,
   HeartPulse,
   Moon,
   MoonStar,
+  Pencil,
   Plus,
   Scale,
   Sunrise,
@@ -162,16 +203,9 @@ function usePalette() {
     danger: dark ? "#FCA5A5" : "#DC2626",
     amber: "#F59E0B",
     plusCircleBorder: dark ? "#565B65" : "#A4A9B3",
-    // med time-chip / icon text colours (full med colour in dark, dark
-    // variants in light — recorded from the stage-0009 reference preview)
-    medText: {
-      red: dark ? "#EF4444" : "#AC3131",
-      violet: dark ? "#8B5CF6" : "#6442B1",
-      amber: dark ? "#F59E0B" : "#B07208",
-      sky: dark ? "#0EA5E9" : "#0A77A8",
-      teal: dark ? "#14B8A6" : "#0E8478",
-      orange: dark ? "#F97316" : "#B35310",
-    } as Record<MedColorKey, string>,
+    // stage-0013 user-feedback round: the old per-med medText colour
+    // map was dropped with the 6-colour glyph set — the dose icons are
+    // ONE uniform colour now (DOSE_ICON_COLOR).
   };
 }
 
@@ -179,18 +213,14 @@ function usePalette() {
 
 export type HealthSlot = "morning" | "evening" | "bedtime";
 export type VitalKind = "bp" | "pulse" | "weight";
-type MedColorKey = "red" | "violet" | "amber" | "sky" | "teal" | "orange";
-type MedShapeKind = "capsule" | "tablet" | "inhaler" | "bottle";
 export type MedUnit = "tablet" | "capsule" | "puff" | "drop";
 
-const MED_COLORS: Record<MedColorKey, string> = {
-  red: "#EF4444",
-  violet: "#8B5CF6",
-  amber: "#F59E0B",
-  sky: "#0EA5E9",
-  teal: "#14B8A6",
-  orange: "#F97316",
-};
+// Stage-0013 user-feedback round: ALL dose glyphs share ONE colour —
+// the app's amber accent (legible in both the light and the dark
+// theme). The old design drew a deterministic 4-shape × 6-colour set
+// from the med id (the stage-0009 reference's multi-colour pills);
+// the user asked for a single uniform glyph instead.
+export const DOSE_ICON_COLOR = "#F59E0B";
 
 /** The user's scheduled-dose list (the regimen). */
 export interface MedDef {
@@ -199,6 +229,12 @@ export interface MedDef {
   qty: number;
   unit: MedUnit;
   amount: string | null;
+  /**
+   * remaining stock in units (the "in stock" section); null = the
+   * user does not track this med's stock. Decremented by the data
+   * layer when a dose is logged taken.
+   */
+  stockCount: number | null;
   slot: HealthSlot;
   /** planned time "HH:MM" (24 h) — orders rows within the slot */
   time: string;
@@ -262,6 +298,8 @@ export type MedInput = {
   qty: number;
   unit: MedUnit;
   amount: string | null;
+  /** remaining stock units (the "in stock" section); null = not tracked */
+  stockCount?: number | null;
   slot: HealthSlot;
   time: string;
 };
@@ -282,6 +320,14 @@ export type Actions = {
   onMedSave?: (med: MedInput) => void;
   /** Delete a regimen row. */
   onMedDelete?: (id: string) => void;
+  /**
+   * Push the pending local writes to the server (and pull the latest
+   * state) — the offline-first confirmation step. Resolves true when
+   * the server acknowledged the outbox; the screen shows the top
+   * success notification only then (user-feedback round: "saved on
+   * the server"), and the retry-warning otherwise.
+   */
+  onSync?: () => Promise<boolean>;
 };
 
 type Props = { data?: Data; on?: Actions };
@@ -293,6 +339,18 @@ type Props = { data?: Data; on?: Actions };
 const LATE_EVENING_HOUR = 6;
 
 const SLOTS: HealthSlot[] = ["morning", "evening", "bedtime"];
+
+/**
+ * Stage 0013: the form no longer asks for a planned time (the section
+ * says when to take it). The `time` column stays NOT NULL — new rows
+ * get their slot's default so the within-slot ordering stays stable
+ * (equal times fall back to createdAt order).
+ */
+const SLOT_DEFAULT_TIME: Record<HealthSlot, string> = {
+  morning: "08:00",
+  evening: "21:00",
+  bedtime: "23:00",
+};
 
 /**
  * The user's routine: which vitals live in which slot, in display order
@@ -351,19 +409,6 @@ export function buildHealthWeek(now: Date = new Date()): HealthDay[] {
   return days;
 }
 
-/** ru/en plural for counters (1 / 2-4 / 5+). */
-function usePlural() {
-  const { locale } = useLocale();
-  return (n: number, one: string, few: string, many: string) => {
-    if (locale !== "ru") return n === 1 ? one : many;
-    const mod10 = n % 10,
-      mod100 = n % 100;
-    if (mod10 === 1 && mod100 !== 11) return one;
-    if (mod10 >= 2 && mod10 <= 4 && (mod100 < 10 || mod100 >= 20)) return few;
-    return many;
-  };
-}
-
 function useFmt() {
   const { locale } = useLocale();
   const tag = locale === "ru" ? "ru-RU" : "en-US";
@@ -383,6 +428,10 @@ function useFmt() {
         d.toLocaleDateString(tag, { weekday: "short" }).replace(".", ""),
       num1: (n: number) =>
         n.toLocaleString(tag, { maximumFractionDigits: 1 }),
+      // the stock count can carry quarters (19.75 tablets) — up to
+      // two decimal places (19,75 in ru)
+      num2: (n: number) =>
+        n.toLocaleString(tag, { maximumFractionDigits: 2 }),
     };
   }, [tag]);
 }
@@ -396,6 +445,7 @@ function medRowToDef(r: Med): MedDef {
     qty: r.qty,
     unit: r.unit,
     amount: r.amount,
+    stockCount: r.stockCount ?? null,
     slot: r.slot,
     time: r.time,
   };
@@ -452,22 +502,30 @@ export function rowsToData(
   };
 }
 
-/** Expected items for the day (vitals constants + the current regimen). */
+/** Expected items for the day (vitals constants + ONE med-group per
+    slot that has any meds — stage-0013 user-feedback round: the whole
+    group counts as a single item, like the single checkbox implies). */
 export function dayExpected(day: HealthDay, meds: MedDef[]): number {
   return SLOTS.reduce(
-    (n, s) => n + VITALS_BY_SLOT[s].length + meds.filter((m) => m.slot === s).length,
+    (n, s) =>
+      n + VITALS_BY_SLOT[s].length + (meds.some((m) => m.slot === s) ? 1 : 0),
     0,
   );
 }
 
-/** Filled items for the day (recorded vitals + taken doses). */
+/** Filled items for the day (recorded vitals + a med-group that is
+    FULLY taken — the same single-item semantics as dayExpected). */
 export function dayFilled(day: HealthDay, meds: MedDef[]): number {
   return SLOTS.reduce((n, s) => {
     const sd = day[s];
+    const slotMeds = meds.filter((m) => m.slot === s);
+    const groupTaken =
+      slotMeds.length > 0 &&
+      slotMeds.every((m) => sd.doses.some((d) => d.medId === m.id));
     return (
       n +
       VITALS_BY_SLOT[s].filter((k) => sd.vitals[k] != null).length +
-      sd.doses.length
+      (groupTaken ? 1 : 0)
     );
   }, 0);
 }
@@ -485,14 +543,7 @@ export function weightBefore(days: HealthDay[], index: number): number | null {
   return null;
 }
 
-/** Deterministic med-shape + colour per regimen row id. */
-function medVisual(id: string): { shape: MedShapeKind; colorKey: MedColorKey } {
-  let h = 0;
-  for (let i = 0; i < id.length; i++) h = (h * 31 + id.charCodeAt(i)) >>> 0;
-  const shapes: MedShapeKind[] = ["capsule", "tablet", "inhaler", "bottle"];
-  const colors: MedColorKey[] = ["red", "violet", "amber", "sky", "teal", "orange"];
-  return { shape: shapes[h % shapes.length], colorKey: colors[(h >> 3) % colors.length] };
-}
+
 
 // ─── Sample data (standalone dev mode: no `data`/`on` props) ────────────────
 
@@ -500,9 +551,14 @@ const SAMPLE: Data = (() => {
   const now = new Date();
   const days = buildHealthWeek(now);
   const meds: MedDef[] = [
-    { id: "sample-levo", name: "Levothyroxine", qty: 1, unit: "tablet", amount: "50 mcg", slot: "morning", time: "07:00" },
-    { id: "sample-atorva", name: "Atorvastatin", qty: 1, unit: "capsule", amount: "20 mg", slot: "evening", time: "20:30" },
-    { id: "sample-omega", name: "Omega 3", qty: 1, unit: "capsule", amount: "1000 mg", slot: "bedtime", time: "23:30" },
+    // user-feedback round: stock counts so the "in stock" section
+    // renders in standalone dev mode (one med at 0 = the out-of-stock
+    // state)
+    { id: "sample-levo", name: "Levothyroxine", qty: 1, unit: "tablet", amount: "50 mcg", stockCount: 28, slot: "morning", time: "07:00" },
+    { id: "sample-atorva", name: "Atorvastatin", qty: 1, unit: "capsule", amount: "20 mg", stockCount: 0, slot: "evening", time: "20:30" },
+    // stage-0013: a fractional qty so the whole+half dose icons render
+    // in standalone dev mode
+    { id: "sample-omega", name: "Omega 3", qty: 1.5, unit: "capsule", amount: "1000 mg", stockCount: 12, slot: "bedtime", time: "23:30" },
   ];
   const y = days[5];
   y.morning.vitals.weight = { id: "s1", kind: "weight", systolic: null, diastolic: null, bpm: null, weightKg: 74.5, recordedAt: `${y.iso}T07:05:00` };
@@ -518,55 +574,124 @@ const SAMPLE: Data = (() => {
   return { days, todayIndex: days.length - 1, meds, lateEvening: now.getHours() < LATE_EVENING_HOUR };
 })();
 
-// ─── Med shape glyphs (stage-0009 reference shapes, viewBox 0 0 52 28) ─────
+// ─── Dose icons (stage 0013: whole / half / quarter of the med shapes) ────
+//
+// A dose is drawn as pill icons INSTEAD of the "N capsules" text:
+// one icon per whole unit, a half icon / quarter icon for 0.5 / 0.25
+// (meds.qty is fractional since stage 0013). Each icon is the med's
+// deterministic shape with the TAKEN fraction filled in the med's full
+// colour and the remainder as the stage-0009 faint tint + outline.
 
-function MedShape({
-  shape,
-  colorKey,
+type DoseFraction = 1 | 0.5 | 0.25;
+
+/** Decompose a dose quantity into icon parts, wholes first:
+    2 → [1,1]; 1.5 → [1,0.5]; 0.75 → [0.5,0.25]; 0.25 → [0.25].
+    (The form's 0.25-step validation guarantees an exact decomposition.) */
+function doseParts(qty: number): DoseFraction[] {
+  const whole = Math.floor(qty + 1e-9);
+  const frac = Math.round((qty - whole) * 100) / 100;
+  const parts: DoseFraction[] = Array.from({ length: whole }, () => 1 as const);
+  if (frac >= 0.75) parts.push(0.5, 0.25);
+  else if (frac >= 0.5) parts.push(0.5);
+  else if (frac >= 0.25) parts.push(0.25);
+  return parts.length ? parts : [1];
+}
+
+/**
+ * One dose icon (stage-0013 user-feedback round): a UNIFORM circle in
+ * the single DOSE_ICON_COLOR (viewBox 0 0 28 28, r=12). fraction 1 =
+ * the filled disc with a vertical score line (a tablet's groove);
+ * 0.5 = the left half filled + the right half's outline DASHED;
+ * 0.25 = the upper-left quarter filled + the remaining outline dashed
+ * (the round-6 dashed cross dividers were reverted — round 7).
+ * Same glyph for every med (the old deterministic shape/colour set is
+ * gone). NOTE: react-native-svg elements must be the package's
+ * capitalized React components (Circle/Path/Svg) — lowercase DOM tags
+ * are not registered RN views and crash the release build.
+ */
+function DoseGlyph({
+  fraction,
   width,
   height,
-  pal,
 }: {
-  shape: MedShapeKind;
-  colorKey: MedColorKey;
+  fraction: DoseFraction;
   width: number;
   height: number;
-  pal: Palette;
 }) {
-  const color = MED_COLORS[colorKey];
-  const fillOpacity = pal.dark ? 0.22 : 0.16;
-  const strokeOpacity = pal.dark ? 0.6 : 0.5;
-  const base = {
-    fill: tint(color, fillOpacity),
-    stroke: tint(color, strokeOpacity),
-    strokeWidth: 1.6,
-  };
+  const c = DOSE_ICON_COLOR;
+  const dash = { stroke: c, strokeWidth: 1.6, strokeDasharray: "2.5 2.5", fill: "none" } as const;
   return (
-    <Svg width={width} height={height} viewBox="0 0 52 28" accessibilityElementsHidden>
-      {shape === "capsule" ? (
+    <Svg width={width} height={height} viewBox="0 0 28 28" accessibilityElementsHidden>
+      {fraction === 1 ? (
+        // filled disc + a vertical score line (reads as a tablet)
         <>
-          <Rect x={1.5} y={1.5} width={49} height={25} rx={12.5} {...base} />
-          <Path d="M26 2 V 26" stroke={color} strokeWidth={1.8} opacity={0.65} fill="none" />
+          <Circle cx={14} cy={14} r={12} fill={c} />
+          <Path
+            d="M14 4.5 V23.5"
+            stroke="rgba(0,0,0,0.3)"
+            strokeWidth={1.7}
+            strokeLinecap="round"
+            fill="none"
+          />
         </>
-      ) : null}
-      {shape === "tablet" ? (
+      ) : fraction === 0.5 ? (
+        // left half-disc filled; right half's outline dashed
         <>
-          <Circle cx={26} cy={14} r={12.5} {...base} />
-          <Path d="M19 14 H 33" stroke={color} strokeWidth={1.8} strokeLinecap="round" fill="none" />
+          <Path d="M14 2 A12 12 0 0 0 14 26 Z" fill={c} />
+          <Path d="M14 2 A12 12 0 0 1 14 26" {...dash} />
         </>
-      ) : null}
-      {shape === "inhaler" ? (
+      ) : (
+        // upper-left quarter filled; the remaining 270° outline dashed.
+        // NOTE: the arc sweep MUST be 0 (CCW on screen): with sweep=1
+        // the (large=1, sweep=1) combination resolves to the MIRRORED
+        // circle (centre (2,2)) and its 270° arc runs off the 0..28
+        // viewBox → the dashed outline was invisible (only the filled
+        // quarter showed). (Stage-0013 round 7: the round-6 dashed
+        // cross dividers were reverted on the user's request.)
         <>
-          <Rect x={17} y={3} width={18} height={22} rx={4.5} {...base} />
-          <Rect x={20.5} y={18} width={11} height={4.5} rx={1.8} fill={color} opacity={0.7} />
+          <Path d="M14 14 L14 2 A12 12 0 0 0 2 14 Z" fill={c} />
+          <Path d="M2 14 A12 12 0 1 0 14 2" {...dash} />
         </>
-      ) : null}
-      {shape === "bottle" ? (
-        <>
-          <Path d="M17 4 H 35 L 37 21 Q 26 27 15 21 Z" {...base} strokeLinejoin="round" />
-          <Path d="M18 9 H 34" stroke={color} strokeWidth={1.6} strokeLinecap="round" opacity={0.6} fill="none" />
-        </>
-      ) : null}
+      )}
+    </Svg>
+  );
+}
+
+/** The dose-icon run for a regimen row (N wholes + the fraction).
+    Slightly enlarged (26 dp) — the med rows keep their 44 dp
+    minHeight, so the names' spacing is unchanged. */
+function DoseIcons({ med }: { med: MedDef }) {
+  const parts = doseParts(med.qty);
+  return (
+    <View
+      className="flex-row items-center"
+      style={{ gap: 4, height: 26 }}
+      accessibilityElementsHidden
+    >
+      {parts.map((f, i) => (
+        <DoseGlyph key={i} fraction={f} width={26} height={26} />
+      ))}
+    </View>
+  );
+}
+
+/**
+ * The "Приём препаратов" header-chip icon: an apothecary BOTTLE WITH A
+ * CROSS in the single DOSE_ICON_COLOR (the dose icons' amber). Custom
+ * SVG — icon sets have no bottle-with-cross in the dose glyphs' flat
+ * style (same reason the dose glyphs themselves are drawn here).
+ */
+function IntakeIcon({ width, height }: { width: number; height: number }) {
+  const c = DOSE_ICON_COLOR;
+  return (
+    <Svg width={width} height={height} viewBox="0 0 24 24" accessibilityElementsHidden>
+      {/* cap */}
+      <Rect x={8} y={1.5} width={8} height={4.5} rx={1.5} fill={c} />
+      {/* body */}
+      <Rect x={5.5} y={6} width={13} height={16.5} rx={3} fill={c} />
+      {/* the cross (white reads on the amber body in both themes) */}
+      <Rect x={10.8} y={10.25} width={2.4} height={8} fill="#FFFFFF" />
+      <Rect x={8} y={13.05} width={8} height={2.4} fill="#FFFFFF" />
     </Svg>
   );
 }
@@ -608,7 +733,7 @@ function WeekStrip({
             onPress={() => onSelect(i)}
             accessibilityLabel={fmt.weekday(d.date)}
             accessibilityState={{ selected: active }}
-            className="h-[58px] flex-1 flex-col gap-0 rounded-xl items-center justify-center"
+            className="h-[50px] flex-1 flex-col gap-0 rounded-xl items-center justify-center"
             style={{
               backgroundColor: active ? pal.emeraldTint : "transparent",
               borderWidth: 1,
@@ -675,19 +800,19 @@ function SectionHeader({
           rows' right controls */}
       <View
         className="flex-row items-center"
-        style={{ height: 30, gap: 9, paddingLeft: 12, paddingRight: 12 }}
+        style={{ height: 26, gap: 8, paddingLeft: 12, paddingRight: 12 }}
       >
         <View
-          className="items-center justify-center rounded-[10px]"
-          style={{ width: 30, height: 30, backgroundColor: pal.emeraldTint }}
+          className="items-center justify-center rounded-[9px]"
+          style={{ width: 26, height: 26, backgroundColor: pal.emeraldTint }}
           accessibilityElementsHidden
         >
-          <Icon size={18} color={pal.emeraldBright} strokeWidth={2.4} />
+          <Icon size={16} color={pal.emeraldBright} strokeWidth={2.4} />
         </View>
         <RNText
           style={{
             color: pal.strong,
-            fontSize: 17,
+            fontSize: 16,
             fontWeight: "800",
             letterSpacing: -0.3,
           }}
@@ -707,9 +832,9 @@ function SectionHeader({
       </View>
       <View
         style={{
-          marginTop: 8,
-          height: 3,
-          borderRadius: 1.5,
+          marginTop: 6,
+          height: 2,
+          borderRadius: 1,
           backgroundColor: pal.track,
           overflow: "hidden",
         }}
@@ -718,8 +843,8 @@ function SectionHeader({
         <View
           style={{
             width: `${pct}%`,
-            height: 3,
-            borderRadius: 1.5,
+            height: 2,
+            borderRadius: 1,
             backgroundColor: "#10B981",
           }}
           accessibilityElementsHidden
@@ -856,13 +981,13 @@ function VitalRow({
   }
 
   const inputStyle: TextStyle = {
-    height: 40,
-    borderRadius: 12,
+    height: 34,
+    borderRadius: 10,
     backgroundColor: pal.chip,
     borderWidth: 1,
     borderColor: pal.chipBorder,
     color: pal.strong,
-    fontSize: 15,
+    fontSize: 14.5,
     fontWeight: "600",
     textAlign: "center",
     padding: 0,
@@ -872,16 +997,16 @@ function VitalRow({
     <GPressable
       onPress={submit}
       accessibilityLabel={t("health_ok")}
-      className="items-center justify-center rounded-[12px]"
+      className="items-center justify-center rounded-[10px]"
       style={{
-        height: 40,
-        paddingHorizontal: 16,
+        height: 34,
+        paddingHorizontal: 14,
         backgroundColor: "#10B981",
         ...sh("#10B981", 0.4, 14, 8),
         elevation: 4,
       }}
     >
-      <RNText style={{ color: "#FFFFFF", fontSize: 13.5, fontWeight: "800" }}>
+      <RNText style={{ color: "#FFFFFF", fontSize: 13, fontWeight: "800" }}>
         {t("health_ok")}
       </RNText>
     </GPressable>
@@ -905,7 +1030,7 @@ function VitalRow({
     >
       <View
         className="flex-row items-center"
-        style={{ height: 64, paddingLeft: 12, paddingRight: 12, gap: 12 }}
+        style={{ height: 52, paddingLeft: 12, paddingRight: 12, gap: 10 }}
         accessibilityLabel={
           recorded && value
             ? `${t(meta.labelKey)}: ${value.main} ${value.unit}`
@@ -914,15 +1039,15 @@ function VitalRow({
       >
         {/* icon chip — offset from the row edge (the stage-0011 padding fix) */}
         <View
-          className="items-center justify-center rounded-[14px]"
+          className="items-center justify-center rounded-[12px]"
           style={{
-            width: 44,
-            height: 44,
+            width: 38,
+            height: 38,
             backgroundColor: tint(meta.color, pal.dark ? 0.22 : 0.16),
           }}
           accessibilityElementsHidden
         >
-          <Icon size={20} color={meta.color} strokeWidth={2.2} />
+          <Icon size={18} color={meta.color} strokeWidth={2.2} />
         </View>
         {/* name — takes the remaining space, truncates before the inputs */}
         <View className="flex-1">
@@ -930,7 +1055,7 @@ function VitalRow({
             numberOfLines={1}
             style={{
               color: pal.strong,
-              fontSize: 16,
+              fontSize: 15,
               fontWeight: "700",
               letterSpacing: -0.2,
             }}
@@ -949,23 +1074,19 @@ function VitalRow({
                 onChangeText={setSysStr}
                 onFocus={focus}
                 keyboardType="number-pad"
-                placeholder="120"
-                placeholderTextColor={pal.faint}
                 maxLength={3}
                 accessibilityLabel={t("health_sys_label")}
-                style={[inputStyle, { width: 48 }]}
+                style={[inputStyle, { width: 44 }]}
               />
-              <RNText style={{ color: pal.muted, fontSize: 15, fontWeight: "600" }}>/</RNText>
+              <RNText style={{ color: pal.muted, fontSize: 14, fontWeight: "600" }}>/</RNText>
               <TextInput
                 value={diaValue}
                 onChangeText={setDiaStr}
                 onFocus={focus}
                 keyboardType="number-pad"
-                placeholder="80"
-                placeholderTextColor={pal.faint}
                 maxLength={3}
                 accessibilityLabel={t("health_dia_label")}
-                style={[inputStyle, { width: 48 }]}
+                style={[inputStyle, { width: 44 }]}
               />
               {okButton}
             </View>
@@ -976,11 +1097,9 @@ function VitalRow({
                 onChangeText={kind === "pulse" ? setBpmStr : setKgStr}
                 onFocus={focus}
                 keyboardType={kind === "weight" ? "decimal-pad" : "number-pad"}
-                placeholder={kind === "pulse" ? "72" : "74,5"}
-                placeholderTextColor={pal.faint}
                 maxLength={kind === "weight" ? 6 : 3}
                 accessibilityLabel={kind === "pulse" ? t("health_pulse") : t("health_weight")}
-                style={[inputStyle, { width: 64 }]}
+                style={[inputStyle, { width: 60 }]}
               />
               {okButton}
             </View>
@@ -1027,43 +1146,80 @@ function VitalRow({
   );
 }
 
-// ─── Med row (stage-0009 MedRow design + edit accordion) ───────────────────
+// ─── Med group card (stage 0013: one background + one checkbox per slot) ──
 
-function MedRow({
-  med,
-  dose,
+/**
+ * All meds of one daily slot in ONE card ("one background") marked by
+ * ONE checkbox — the user takes the window's pills together. The taken
+ * state = every med of the slot has a dose event for the day; the card
+ * then shows the recorded-vital `emeraldTint` background (the same
+ * highlight as a saved vital row). Checking the box logs a dose event
+ * for EVERY med of the slot; unmarking is not offered (the checkbox
+ * disappears once taken — `onDoseUndo` stays in the screen's Actions
+ * contract for future surfaces).
+ *
+ * Stage-0013 interactions: in VIEW mode the rows are inert (no tap-to-
+ * edit — that belongs to edit mode) and the only control is the
+ * checkbox; in EDIT mode a tap on a row opens its edit form as the
+ * stage-0011 accordion, inside this card below the rows. User-feedback
+ * round: once the window is marked taken the checkbox DISAPPEARS from
+ * the header (nothing left to edit — the emeraldTint card background
+ * is the "taken" signal); the header shows the bottle-with-cross
+ * icon, and the dose icons are the enlarged uniform amber circles
+ * (whole = filled disc + score line). On a read-only (past) day an
+ * untaken group's box is an inert dimmed square.
+ */
+function MedGroup({
+  meds,
+  doses,
   editable,
-  expanded,
+  editMode,
+  expandedId,
+  onExpandedChange,
   pal,
-  onTaken,
-  onUndo,
-  onToggle,
+  onMark,
   onSaveMed,
   onDeleteMed,
   onFieldFocus,
 }: {
-  med: MedDef;
-  dose: DoseRecord | undefined;
+  /** the slot's meds in display order */
+  meds: MedDef[];
+  /** the "dose taken" event rows for this slot + day */
+  doses: DoseRecord[];
+  /** today / the late-evening exception */
   editable: boolean;
-  expanded: boolean;
+  /** page edit mode — rows are tappable, the edit accordion works */
+  editMode: boolean;
+  expandedId: string | null;
+  onExpandedChange: (id: string | null) => void;
   pal: Palette;
-  onTaken: () => void;
-  onUndo: () => void;
-  onToggle: () => void;
+  /** mark EVERY med of the slot as taken (the check is final after) */
+  onMark: () => void;
   onSaveMed: (input: MedInput) => void;
   onDeleteMed: (id: string) => void;
   onFieldFocus: (pageY: number, height: number) => void;
 }) {
   const { t } = useLocale();
-  const plural = usePlural();
-  const visual = medVisual(med.id);
-  const color = MED_COLORS[visual.colorKey];
+  const doseFor = (medId: string) => doses.find((d) => d.medId === medId);
+  const takenCount = meds.filter((m) => doseFor(m.id)).length;
+  const groupTaken = meds.length > 0 && takenCount === meds.length;
 
-  // Accordion idiom (same as VitalRow / the Food row).
+  // Accordion idiom (same as AddMedRow / the stage-0011 MedRow). The
+  // form's seed is kept (derived-state pattern — adjusted during
+  // render, like the renderForm flip below) across the close
+  // animation, so the clip/fade out still plays after expandedId goes
+  // null; `key={formMed.id}` re-inits the fields when another med's
+  // form is opened mid-way.
+  const expandedMed = meds.find((m) => expandedId === `med:${m.id}`);
+  const [lastMed, setLastMed] = React.useState<MedDef | undefined>(undefined);
+  if (expandedMed && (!lastMed || lastMed.id !== expandedMed.id)) {
+    setLastMed(expandedMed);
+  }
+  const formMed = expandedMed ?? lastMed;
   const progress = useSharedValue(0);
   const formH = useSharedValue(0);
-  const [renderForm, setRenderForm] = React.useState(expanded);
-  if (expanded && !renderForm) {
+  const [renderForm, setRenderForm] = React.useState(!!expandedMed);
+  if (expandedMed && !renderForm) {
     setRenderForm(true);
   }
   const jsFormUnmount = React.useRef<() => void>(() => {});
@@ -1071,7 +1227,7 @@ function MedRow({
     jsFormUnmount.current = () => setRenderForm(false);
   }, []);
   React.useEffect(() => {
-    if (expanded) {
+    if (expandedMed) {
       progress.value = withSpring(1, SPRING);
     } else if (renderForm) {
       progress.value = withSpring(0, SPRING, () => {
@@ -1079,209 +1235,201 @@ function MedRow({
         runOnJS(jsFormUnmount.current)();
       });
     }
-  }, [expanded, renderForm, progress]);
+  }, [expandedMed, renderForm, progress]);
 
   const formClip = useAnimatedStyle(() => ({
     height: Math.max(0, formH.value * progress.value),
   }));
   const formFade = useAnimatedStyle(() => ({ opacity: progress.value }));
 
-  const isTaken = dose != null;
-  const nameColor = isTaken ? pal.muted : pal.strong;
-  const qtyLabel = `${med.qty} ${plural(
-    med.qty,
-    t(`med_${med.unit}_one`),
-    t(`med_${med.unit}_few`),
-    t(`med_${med.unit}_many`),
-  )}`;
+  /** The single checkbox square (26×26 in a 40×40 touch target). */
+  const checkboxVisual = (filled: boolean, dim: boolean) => (
+    <View
+      className="items-center justify-center rounded-[8px]"
+      style={{
+        width: 26,
+        height: 26,
+        backgroundColor: filled ? "#10B981" : "transparent",
+        borderWidth: filled ? 0 : 2,
+        borderColor: dim ? pal.divider : pal.plusCircleBorder,
+        opacity: dim ? 0.7 : 1,
+      }}
+      accessibilityElementsHidden
+    >
+      {filled ? <CheckIcon /> : null}
+    </View>
+  );
 
   return (
     <View
       style={{
         borderRadius: 20,
         overflow: "hidden",
-        backgroundColor: pal.row,
+        // "taken" state: the greenish background tint ONLY — the exact
+        // same highlight as a recorded vital row (no green border)
+        backgroundColor: groupTaken ? pal.emeraldTint : pal.row,
         borderWidth: 1,
         borderColor: pal.rowBorder,
-        opacity: !isTaken && !editable ? 0.6 : 1,
+        opacity: !groupTaken && !editable ? 0.6 : 1,
         ...(!pal.dark ? pal.rowShadow : {}),
         elevation: pal.dark ? 0 : 2,
       }}
     >
-      {/* left accent bar when taken (stage-0009 design) */}
-      {isTaken ? (
-        <View
-          accessibilityElementsHidden
-          style={{
-            position: "absolute",
-            left: 1,
-            top: 1,
-            width: 3,
-            height: 82,
-            borderRadius: "20px 0 0 20px",
-            backgroundColor: "#10B981",
-          }}
-        />
-      ) : null}
-
-      <GPressable
-        onPress={editable ? onToggle : undefined}
-        disabled={!editable}
-        accessibilityLabel={`${med.name}, ${qtyLabel}${med.amount ? `, ${med.amount}` : ""}, ${med.time}`}
-        accessibilityState={{ expanded }}
+      {/* stage-0013 user-feedback round: a VitalRow-style header —
+          the bottle-with-cross icon chip + "Приём препаратов" + the
+          group's SINGLE checkbox on the right; the med list (name
+          left, dose icons right) sits below */}
+      <View
         className="flex-row items-center"
-        style={{
-          position: "relative",
-          height: 84,
-          // NOTE: RN ignores CSS string shorthands in `style` objects —
-          // the stage-0011 `padding: "10px 8px 10px 12px"` was silently
-          // dropped (icons flush against the row border). Explicit props:
-          paddingLeft: 12,
-          paddingRight: 12,
-          gap: 12,
-        }}
+        style={{ height: 52, paddingLeft: 12, paddingRight: 12, gap: 10 }}
       >
-        {/* med icon chip */}
         <View
-          className="items-center justify-center rounded-[14px]"
+          className="items-center justify-center rounded-[12px]"
           style={{
-            width: 44,
-            height: 44,
-            backgroundColor: tint(color, pal.dark ? 0.22 : 0.16),
-            borderWidth: isTaken ? 1 : 0,
-            borderColor: isTaken ? "rgba(16,185,129,0.45)" : "transparent",
+            width: 38,
+            height: 38,
+            backgroundColor: tint(DOSE_ICON_COLOR, pal.dark ? 0.22 : 0.16),
           }}
           accessibilityElementsHidden
         >
-          <MedShape shape={visual.shape} colorKey={visual.colorKey} width={36} height={20} pal={pal} />
+          <IntakeIcon width={20} height={20} />
         </View>
-
-        {/* text column */}
         <View className="flex-1">
           <RNText
             numberOfLines={1}
-            style={{ color: nameColor, fontSize: 16, fontWeight: "700", letterSpacing: -0.2 }}
+            style={{
+              color: pal.strong,
+              fontSize: 15,
+              fontWeight: "700",
+              letterSpacing: -0.2,
+            }}
           >
-            {med.name}
+            {t("health_med_intake")}
           </RNText>
-          <View
-            className="flex-row flex-wrap items-center"
-            style={{ gap: "4px 8px", marginTop: 3 }}
-          >
-            <RNText style={{ color: nameColor, fontSize: 13, fontWeight: "800" }}>
-              {qtyLabel}
-            </RNText>
-            {med.amount ? (
-              <RNText style={{ color: pal.muted, fontSize: 13, fontWeight: "500" }}>
-                · {med.amount}
-              </RNText>
-            ) : null}
-            {/* planned-time chip (all states, stage-0009 convention) */}
-            <View
-              className="items-center justify-center rounded-full"
-              style={{
-                height: 20,
-                paddingHorizontal: 8,
-                backgroundColor: tint(color, pal.dark ? 0.2 : 0.12),
-              }}
-              accessibilityElementsHidden
-            >
-              <RNText style={{ color: pal.medText[visual.colorKey], fontSize: 11.5, fontWeight: "800" }}>
-                {med.time}
-              </RNText>
-            </View>
-          </View>
-          <View className="flex-row items-center" style={{ marginTop: 4, gap: 8 }}>
-            {isTaken && dose.recordedAt ? (
-              <RNText style={{ color: pal.emeraldBright, fontSize: 12.5, fontWeight: "600" }}>
-                {t("med_taken_label").replace("{time}", hm(new Date(dose.recordedAt)))}
-              </RNText>
-            ) : null}
-          </View>
         </View>
-
-        {/* right controls */}
-        {isTaken ? (
+        {/* Stage-0013 user-feedback round: once the window is marked
+            taken (the dose events are logged locally and ride the next
+            sync cycle to the server) the checkbox DISAPPEARS — there
+            is nothing left to edit. The card's emeraldTint background
+            is the "taken" signal. (`onDoseUndo` stays in the Actions
+            contract for future surfaces.) */}
+        {groupTaken ? null : editable ? (
           <GPressable
-            onPress={editable ? onUndo : undefined}
-            disabled={!editable}
-            accessibilityLabel={t("med_taken_a11y").replace("{name}", med.name)}
+            onPress={onMark}
+            accessibilityLabel={t("med_slot_mark")}
+            accessibilityState={{ checked: false }}
             className="items-center justify-center"
-            style={{ width: 44, height: 44 }}
+            style={{ width: 40, height: 40 }}
           >
-            <View
-              className="items-center justify-center rounded-full"
-              style={{
-                width: 30,
-                height: 30,
-                backgroundColor: "#10B981",
-              }}
-              accessibilityElementsHidden
-            >
-              <CheckIcon />
-            </View>
-          </GPressable>
-        ) : editable ? (
-          <GPressable
-            onPress={onTaken}
-            accessibilityLabel={t("med_mark_taken").replace("{name}", med.name)}
-            className="items-center justify-center"
-            style={{ width: 44, height: 44 }}
-          >
-            <View
-              className="items-center justify-center rounded-full"
-              style={{
-                width: 30,
-                height: 30,
-                borderWidth: 2,
-                borderColor: pal.plusCircleBorder,
-              }}
-              accessibilityElementsHidden
-            >
-              <Plus size={15} color={pal.plusCircleBorder} strokeWidth={2.4} />
-            </View>
+            {checkboxVisual(false, false)}
           </GPressable>
         ) : (
-          /* read-only missed dose: a dimmed empty circle */
           <View
-            className="items-center justify-center rounded-full"
-            style={{
-              width: 30,
-              height: 30,
-              borderWidth: 2,
-              borderColor: pal.divider,
-              opacity: 0.7,
-            }}
+            className="items-center justify-center"
+            style={{ width: 40, height: 40 }}
             accessibilityElementsHidden
-          />
+          >
+            {checkboxVisual(false, true)}
+          </View>
         )}
-      </GPressable>
-      {renderForm && (
+      </View>
+
+      {/* the med rows: NAME on the left (+ the amount, if set), the
+          dose icons on the right */}
+      <View style={{ paddingLeft: 12, paddingRight: 12, paddingBottom: 6, gap: 2 }}>
+        {meds.map((m) => {
+          const isExpanded = expandedId === `med:${m.id}`;
+          const rowBody = (
+            <View
+              className="flex-row items-center"
+              style={{ minHeight: 38, gap: 10 }}
+              accessibilityLabel={`${m.name}${m.amount ? `, ${m.amount}` : ""}`}
+            >
+              <View className="flex-1" style={{ gap: 1 }}>
+                <RNText
+                  numberOfLines={1}
+                  style={{
+                    color: pal.strong,
+                    fontSize: 15,
+                    fontWeight: "700",
+                    letterSpacing: -0.2,
+                  }}
+                >
+                  {m.name}
+                </RNText>
+                {m.amount ? (
+                  <RNText
+                    numberOfLines={1}
+                    style={{ color: pal.muted, fontSize: 12.5, fontWeight: "500" }}
+                  >
+                    {m.amount}
+                  </RNText>
+                ) : null}
+              </View>
+              <DoseIcons med={m} />
+            </View>
+          );
+          // stage-0013: the tap-to-edit accordion is EDIT-MODE only —
+          // in view mode the row is inert (the group checkbox is the
+          // sole control)
+          if (editMode && editable) {
+            return (
+              <GPressable
+                key={m.id}
+                onPress={() =>
+                  onExpandedChange(isExpanded ? null : `med:${m.id}`)
+                }
+                accessibilityLabel={`${m.name} — ${t("edit")}`}
+                accessibilityState={{ expanded: isExpanded }}
+              >
+                {rowBody}
+              </GPressable>
+            );
+          }
+          return <View key={m.id}>{rowBody}</View>;
+        })}
+      </View>
+
+      {/* the med edit form (edit mode): the stage-0011 accordion
+          mechanism, inside the group card below the rows */}
+      {renderForm && formMed ? (
         <Animated.View style={[{ overflow: "hidden" }, formClip]}>
           <Animated.View
-            style={[{ position: "absolute", top: 0, left: 0, right: 0 }, formFade]}
+            style={[
+              {
+                position: "absolute",
+                top: 0,
+                left: 0,
+                right: 0,
+                // the form area is always the plain row surface, even
+                // inside the taken (tinted) card
+                backgroundColor: pal.row,
+              },
+              formFade,
+            ]}
             onLayout={(e) => {
               formH.value = e.nativeEvent.layout.height;
             }}
           >
             <MedForm
-              slot={med.slot}
-              seed={med}
+              key={formMed.id}
+              slot={formMed.slot}
+              seed={formMed}
               pal={pal}
               onSave={(input) => {
-                onToggle();
+                onExpandedChange(null);
                 onSaveMed(input);
               }}
               onDelete={() => {
-                onToggle();
-                onDeleteMed(med.id);
+                onExpandedChange(null);
+                onDeleteMed(formMed.id);
               }}
-              onCancel={onToggle}
+              onCancel={() => onExpandedChange(null)}
               onFieldFocus={onFieldFocus}
             />
           </Animated.View>
         </Animated.View>
-      )}
+      ) : null}
     </View>
   );
 }
@@ -1304,7 +1452,12 @@ function CheckIcon() {
   );
 }
 
-/** Inline med form: name / qty + unit / dose / time (+ Delete when editing). */
+/**
+ * Inline med form: name / qty + unit / dose (+ Delete when editing).
+ * Stage 0013: qty is fractional in 0.25 steps (quarter / half units);
+ * the time field is gone — new rows get the slot's default time
+ * internally (the section says when to take it).
+ */
 function MedForm({
   slot,
   seed,
@@ -1327,7 +1480,11 @@ function MedForm({
   const [qtyStr, setQtyStr] = useState(seed ? String(seed.qty) : "1");
   const [unit, setUnit] = useState<MedUnit>(seed?.unit ?? "tablet");
   const [amount, setAmount] = useState(seed?.amount ?? "");
-  const [time, setTime] = useState(seed?.time ?? "");
+  // user-feedback round: the remaining-stock field ("in stock"
+  // section) — empty = the med's stock is not tracked (null)
+  const [stockStr, setStockStr] = useState(
+    seed?.stockCount != null ? String(seed.stockCount) : "",
+  );
   const [error, setError] = useState<string | null>(null);
   const [confirmingDelete, setConfirmingDelete] = React.useState(false);
   React.useEffect(() => {
@@ -1353,25 +1510,39 @@ function MedForm({
       setError(t("health_med_name_invalid"));
       return;
     }
-    const qty = parseInt(qtyStr, 10);
-    if (!Number.isFinite(qty) || qty < 1 || qty > 99) {
+    // stage-0013: fractional doses in 0.25 steps (0.25 / 0.5 / 0.75 /
+    // 1 / 1.5 …) — the ru decimal-pad emits a comma
+    const qty = parseFloat(qtyStr.trim().replace(",", "."));
+    if (!Number.isFinite(qty) || qty <= 0 || qty > 99 || (qty * 4) % 1 !== 0) {
       setError(t("health_med_qty_invalid"));
       return;
     }
-    const tm = time.trim().match(/^([01]?\d|2[0-3]):([0-5]\d)$/);
-    if (!tm) {
-      setError(t("health_time_invalid"));
-      return;
+    // user-feedback round: the stock field is OPTIONAL — empty = the
+    // med's stock is not tracked (null). Fractions allowed in 0.25
+    // steps, like the dose qty (Локрен is taken quarter by quarter —
+    // the user needs to be able to enter e.g. 19,75)
+    let stockCount: number | null = null;
+    const sRaw = stockStr.trim().replace(",", ".");
+    if (sRaw !== "") {
+      const s = parseFloat(sRaw);
+      if (!Number.isFinite(s) || s < 0 || s > 999 || (s * 4) % 1 !== 0) {
+        setError(t("health_med_stock_invalid"));
+        return;
+      }
+      stockCount = Math.round(s * 100) / 100;
     }
-    const norm = `${tm[1].padStart(2, "0")}:${tm[2]}`;
     onSave({
       id: seed?.id,
       name: n,
-      qty,
+      qty: Math.round(qty * 100) / 100,
       unit,
       amount: amount.trim() ? amount.trim() : null,
+      stockCount,
       slot,
-      time: norm,
+      // stage-0013: the time is no longer asked — the slot default (or
+      // the value the row already carries) keeps the NOT NULL column
+      // populated
+      time: seed?.time ?? SLOT_DEFAULT_TIME[slot],
     });
   };
 
@@ -1386,14 +1557,14 @@ function MedForm({
 
   return (
     <View
-      style={{ paddingLeft: 12, paddingRight: 12, paddingTop: 4, paddingBottom: 12 }}
+      style={{ paddingLeft: 12, paddingRight: 12, paddingTop: 4, paddingBottom: 10 }}
     >
       <View
         style={{
           borderTopWidth: 1,
           borderTopColor: pal.divider,
-          paddingTop: 12,
-          gap: 12,
+          paddingTop: 10,
+          gap: 10,
         }}
       >
         <GInput style={fieldStyle}>
@@ -1412,7 +1583,7 @@ function MedForm({
 
         {/* qty + unit chips */}
         <View className="flex-row items-center" style={{ gap: 8 }}>
-          <GInput style={[fieldStyle, { width: 64, justifyContent: "center" }]}>
+          <GInput style={[fieldStyle, { width: 56, justifyContent: "center" }]}>
             <GInputField
               value={qtyStr}
               onChangeText={(v) => {
@@ -1420,7 +1591,8 @@ function MedForm({
                 setError(null);
               }}
               onFocus={focus}
-              keyboardType="number-pad"
+              // stage-0013: fractional qty (0.25 / 0.5 / …)
+              keyboardType="decimal-pad"
               placeholder="1"
               placeholderTextColor={pal.faint}
               style={[fieldTextStyle, { textAlign: "center" as const }]}
@@ -1437,7 +1609,7 @@ function MedForm({
                   accessibilityState={{ selected: active }}
                   className="flex-1 items-center justify-center rounded-full"
                   style={{
-                    height: 32,
+                    height: 30,
                     backgroundColor: active ? pal.emeraldTint : pal.chip,
                     borderWidth: 1,
                     borderColor: active ? pal.emeraldTint : pal.chipBorder,
@@ -1447,7 +1619,7 @@ function MedForm({
                     numberOfLines={1}
                     style={{
                       color: active ? pal.emeraldBright : pal.muted,
-                      fontSize: 11.5,
+                      fontSize: 11,
                       fontWeight: "700",
                     }}
                   >
@@ -1459,7 +1631,9 @@ function MedForm({
           </View>
         </View>
 
-        {/* dose + time */}
+        {/* dose + remaining stock (user-feedback round: the "in stock"
+            section's value is set HERE, one line to keep the form
+            compact — empty = not tracked) */}
         <View className="flex-row items-center" style={{ gap: 8 }}>
           <GInput className="flex-1" style={fieldStyle}>
             <GInputField
@@ -1471,15 +1645,18 @@ function MedForm({
               style={fieldTextStyle}
             />
           </GInput>
-          <GInput style={[fieldStyle, { width: 88, justifyContent: "center" }]}>
+          <GInput style={[fieldStyle, { width: 96, justifyContent: "center" }]}>
             <GInputField
-              value={time}
+              value={stockStr}
               onChangeText={(v) => {
-                setTime(v);
+                setStockStr(v);
                 setError(null);
               }}
               onFocus={focus}
-              placeholder={t("health_time_ph")}
+              // fractional stock in 0.25 steps (the ru decimal-pad
+              // emits a comma, like the qty field)
+              keyboardType="decimal-pad"
+              placeholder={t("health_stock_ph")}
               placeholderTextColor={pal.faint}
               style={[fieldTextStyle, { textAlign: "center" as const }]}
             />
@@ -1502,9 +1679,9 @@ function MedForm({
             <GPressable
               onPress={deleteTap}
               accessibilityLabel={t("delete")}
-              className="flex-row items-center justify-center rounded-[12px]"
+              className="flex-row items-center justify-center rounded-[10px]"
               style={{
-                height: 40,
+                height: 36,
                 paddingHorizontal: 12,
                 backgroundColor: confirmingDelete
                   ? (pal.dark ? "rgba(252,165,165,0.16)" : "rgba(220,38,38,0.08)")
@@ -1530,10 +1707,10 @@ function MedForm({
           <GPressable
             onPress={onCancel}
             accessibilityLabel={t("cancel")}
-            className="flex-row items-center justify-center rounded-[12px]"
+            className="flex-row items-center justify-center rounded-[10px]"
             style={{
-              height: 40,
-              paddingHorizontal: 14,
+              height: 36,
+              paddingHorizontal: 12,
               backgroundColor: pal.chip,
               borderWidth: 1,
               borderColor: pal.chipBorder,
@@ -1541,23 +1718,23 @@ function MedForm({
             }}
           >
             <X size={14} color={pal.strong} strokeWidth={2.4} />
-            <RNText style={{ color: pal.strong, fontSize: 13.5, fontWeight: "700" }}>
+            <RNText style={{ color: pal.strong, fontSize: 13, fontWeight: "700" }}>
               {t("cancel")}
             </RNText>
           </GPressable>
           <GPressable
             onPress={submit}
             accessibilityLabel={t("save")}
-            className="flex-row items-center justify-center rounded-[12px]"
+            className="flex-row items-center justify-center rounded-[10px]"
             style={{
-              height: 40,
-              paddingHorizontal: 18,
+              height: 36,
+              paddingHorizontal: 16,
               backgroundColor: "#10B981",
               ...sh("#10B981", 0.4, 14, 8),
               elevation: 4,
             }}
           >
-            <RNText style={{ color: "#FFFFFF", fontSize: 14, fontWeight: "800" }}>
+            <RNText style={{ color: "#FFFFFF", fontSize: 13.5, fontWeight: "800" }}>
               {seed ? t("save") : t("add")}
             </RNText>
           </GPressable>
@@ -1627,7 +1804,7 @@ function AddMedRow({
         accessibilityLabel={t("health_add_med")}
         accessibilityState={{ expanded }}
         className="flex-row items-center justify-center"
-        style={{ height: 52, gap: 8 }}
+        style={{ height: 46, gap: 8 }}
       >
         <Plus size={16} color={pal.emeraldBright} strokeWidth={2.4} />
         <RNText style={{ color: pal.emeraldBright, fontSize: 13.5, fontWeight: "700" }}>
@@ -1659,6 +1836,125 @@ function AddMedRow({
   );
 }
 
+// ─── Stock section (user-feedback round: the "in stock" card) ──────────────
+
+/**
+ * The "in stock" section (restored on the user's request after the
+ * stage-0013 rework dropped the stage-0009 Refills card): one row per
+ * med whose remaining stock the user tracks (`stockCount != null`),
+ * the count + the unit's short form on the right. Zero = the
+ * danger-coloured "out of stock" label. Hidden when no med is tracked
+ * yet (the value is entered in the med form's stock field, edit mode).
+ * Regimen-level info — not day-specific, so it sits at the bottom of
+ * the page under the three slot sections.
+ */
+function StockCard({ meds, pal }: { meds: MedDef[]; pal: Palette }) {
+  const { t } = useLocale();
+  const fmt = useFmt();
+  // keeps the regimen's own order (slot → time → createdAt)
+  const tracked = meds.filter((m) => m.stockCount != null);
+  if (tracked.length === 0) return null;
+  return (
+    <View
+      style={{
+        marginTop: 18,
+        borderRadius: 16,
+        backgroundColor: pal.row,
+        borderWidth: 1,
+        borderColor: pal.rowBorder,
+        overflow: "hidden",
+        ...(!pal.dark ? pal.rowShadow : {}),
+        elevation: pal.dark ? 0 : 2,
+      }}
+      accessibilityLabel={t("health_stock_title")}
+    >
+      <RNText
+        style={{
+          color: pal.muted,
+          fontSize: 11.5,
+          fontWeight: "700",
+          letterSpacing: 1,
+          textTransform: "uppercase",
+          paddingLeft: 12,
+          paddingRight: 12,
+          paddingTop: 10,
+          paddingBottom: 6,
+        }}
+      >
+        {t("health_stock_title")}
+      </RNText>
+      {tracked.map((m, i) => (
+        <View
+          key={m.id}
+          className="flex-row items-center"
+          style={{
+            height: 42,
+            paddingLeft: 12,
+            paddingRight: 12,
+            borderTopWidth: i > 0 ? 1 : 0,
+            borderTopColor: pal.divider,
+            gap: 12,
+          }}
+        >
+          <View className="flex-1" style={{ gap: 1 }}>
+            <RNText
+              numberOfLines={1}
+              style={{
+                color: pal.strong,
+                fontSize: 15,
+                fontWeight: "700",
+                letterSpacing: -0.2,
+              }}
+            >
+              {m.name}
+            </RNText>
+            {m.amount ? (
+              <RNText
+                numberOfLines={1}
+                style={{
+                  color: pal.muted,
+                  fontSize: 12,
+                  fontWeight: "500",
+                }}
+              >
+                {m.amount}
+              </RNText>
+            ) : null}
+          </View>
+          {m.stockCount === 0 ? (
+            <RNText
+              style={{ color: pal.danger, fontSize: 13, fontWeight: "700" }}
+            >
+              {t("health_stock_out")}
+            </RNText>
+          ) : (
+            <View className="flex-row items-baseline" style={{ gap: 4 }}>
+              <RNText
+                style={{
+                  color: pal.strong,
+                  fontSize: 15,
+                  fontWeight: "800",
+                }}
+              >
+                {fmt.num2(m.stockCount ?? 0)}
+              </RNText>
+              <RNText
+                style={{
+                  color: pal.muted,
+                  fontSize: 12.5,
+                  fontWeight: "500",
+                }}
+              >
+                {t(`med_${m.unit}_short`)}
+              </RNText>
+            </View>
+          )}
+        </View>
+      ))}
+    </View>
+  );
+}
+
 // ─── Section (vitals + meds + add row) ─────────────────────────────────────
 
 function HealthSection({
@@ -1666,6 +1962,7 @@ function HealthSection({
   day,
   meds,
   editable,
+  editMode,
   prevWeightKg,
   pal,
   expandedId,
@@ -1673,7 +1970,6 @@ function HealthSection({
   onSaveVital,
   onVitalInvalid,
   onTaken,
-  onUndo,
   onSaveMed,
   onDeleteMed,
   onFieldFocus,
@@ -1682,6 +1978,8 @@ function HealthSection({
   day: HealthDay;
   meds: MedDef[];
   editable: boolean;
+  /** page edit mode — the add-med row + tap-to-edit meds appear */
+  editMode: boolean;
   /** previous weight measurement, kg — the weight row's delta */
   prevWeightKg: number | null;
   pal: Palette;
@@ -1691,7 +1989,6 @@ function HealthSection({
   /** out-of-range vital input → the message as a top toast */
   onVitalInvalid: (message: string) => void;
   onTaken: (med: MedDef) => void;
-  onUndo: (eventId: string) => void;
   onSaveMed: (input: MedInput) => void;
   onDeleteMed: (id: string) => void;
   onFieldFocus: (pageY: number, height: number) => void;
@@ -1705,18 +2002,22 @@ function HealthSection({
     .sort((a, b) => a.time.localeCompare(b.time));
   const vitals = VITALS_BY_SLOT[slotKey];
 
-  const expected = vitals.length + slotMeds.length;
+  // Stage-0013 user-feedback round: the whole med group counts as ONE
+  // item (the single checkbox marks all of them together)
+  const groupTaken =
+    slotMeds.length > 0 &&
+    slotMeds.every((m) => slot.doses.some((d) => d.medId === m.id));
+  const expected = vitals.length + (slotMeds.length > 0 ? 1 : 0);
   if (expected === 0 && !editable) {
     return null; // a past day with nothing planned here (no evening meds)
   }
   const filled =
-    vitals.filter((k) => slot.vitals[k] != null).length + slot.doses.length;
+    vitals.filter((k) => slot.vitals[k] != null).length + (groupTaken ? 1 : 0);
 
-  const doseFor = (medId: string) => slot.doses.find((d) => d.medId === medId);
   const dayHasNothing = dayFilled(day, meds) === 0;
 
   return (
-    <View style={{ marginTop: 26 }}>
+    <View style={{ marginTop: 18 }}>
       <SectionHeader
         icon={Icon}
         title={t(meta.titleKey)}
@@ -1724,7 +2025,7 @@ function HealthSection({
         total={expected}
         pal={pal}
       />
-      <View style={{ marginTop: 12, gap: 10 }}>
+      <View style={{ marginTop: 10, gap: 8 }}>
         {vitals.map((k) => (
           <VitalRow
             key={k}
@@ -1738,28 +2039,26 @@ function HealthSection({
             onFieldFocus={onFieldFocus}
           />
         ))}
-        {slotMeds.map((m) => (
-          <MedRow
-            key={m.id}
-            med={m}
-            dose={doseFor(m.id)}
+        {/* stage-0013: the slot's meds as ONE group card — one
+            background + one checkbox (marking loops the per-med
+            actions through the screen) */}
+        {slotMeds.length > 0 ? (
+          <MedGroup
+            meds={slotMeds}
+            doses={slot.doses}
             editable={editable}
-            expanded={expandedId === `med:${m.id}`}
+            editMode={editMode}
+            expandedId={expandedId}
+            onExpandedChange={onExpandedChange}
             pal={pal}
-            onTaken={() => onTaken(m)}
-            onUndo={() => {
-              const d = doseFor(m.id);
-              if (d) onUndo(d.id);
-            }}
-            onToggle={() =>
-              onExpandedChange(expandedId === `med:${m.id}` ? null : `med:${m.id}`)
-            }
+            onMark={() => slotMeds.forEach((m) => onTaken(m))}
             onSaveMed={onSaveMed}
             onDeleteMed={onDeleteMed}
             onFieldFocus={onFieldFocus}
           />
-        ))}
-        {editable ? (
+        ) : null}
+        {/* the add-med row is EDIT-MODE only (stage 0013) */}
+        {editMode && editable ? (
           <AddMedRow
             slot={slotKey}
             pal={pal}
@@ -1807,6 +2106,10 @@ export default function HealthLogPattern({
   const { days, meds, todayIndex, lateEvening } = data;
   const [selected, setSelected] = useState(todayIndex);
   const [expandedId, setExpandedId] = useState<string | null>(null);
+  // stage-0013: the page-level edit mode — the regimen-management UI
+  // (the "Add medication" rows + tap-a-med-to-edit) is hidden until the
+  // user asks for it; it is screen-local and not persisted
+  const [editMode, setEditMode] = useState(false);
 
   const dayIndex = Math.min(selected, days.length - 1);
   const day = days[dayIndex];
@@ -1913,14 +2216,40 @@ export default function HealthLogPattern({
   );
 
   // ── actions ──────────────────────────────────────────────────────────────
+  /**
+   * User-feedback round: after a local write, push the outbox to the
+   * server and toast the outcome at the top — the success notification
+   * only when the server ACKNOWLEDGED the data ("успешно на сервере"),
+   * the retry-warning otherwise. One retry covers the false-negative
+   * where a periodic sync is already in flight (syncNow() returns
+   * false immediately in that case, and our write rides the NEXT
+   * cycle). The local UI update stays instant — only the toast waits.
+   */
+  const confirmOnServer = useCallback(
+    async (title: string) => {
+      if (!on.onSync) return; // sample mode / unwired → nothing to confirm
+      let ok = await on.onSync().catch(() => false);
+      if (!ok) {
+        await new Promise((r) => setTimeout(r, 1200));
+        ok = await on.onSync().catch(() => false);
+      }
+      notify(
+        <GToast style={toastCard}>
+          <GToastTitle
+            style={{ color: ok ? pal.strong : pal.danger }}
+          >
+            {ok ? title : t("health_toast_send_failed")}
+          </GToastTitle>
+        </GToast>,
+      );
+    },
+    [on, notify, t, pal, toastCard],
+  );
+
   const handleVitalSave = (kind: VitalKind, slot: HealthSlot, values: VitalPatch) => {
     if (on.onVitalSave) {
       on.onVitalSave(kind, day.iso, slot, values);
-      notify(
-        <GToast style={toastCard}>
-          <GToastTitle style={{ color: pal.strong }}>{t("health_toast_saved")}</GToastTitle>
-        </GToast>,
-      );
+      void confirmOnServer(t("health_toast_saved"));
     } else soon();
     setExpandedId(null);
   };
@@ -1936,26 +2265,28 @@ export default function HealthLogPattern({
     );
   };
 
+  // The group checkbox loops this once per med — the server
+  // confirmation (sync + toast) must happen ONCE per tap, not per med.
+  const doseBatchRef = React.useRef(false);
   const handleTaken = (med: MedDef) => {
-    if (on.onDoseTaken) {
-      on.onDoseTaken(day.iso, med);
-    } else soon();
-  };
-
-  const handleUndo = (eventId: string) => {
-    if (on.onDoseUndo) on.onDoseUndo(eventId);
-    else soon();
+    if (!on.onDoseTaken) {
+      soon();
+      return;
+    }
+    on.onDoseTaken(day.iso, med);
+    if (doseBatchRef.current) return;
+    doseBatchRef.current = true;
+    setTimeout(() => {
+      doseBatchRef.current = false;
+    }, 0);
+    void confirmOnServer(t("health_toast_dose_marked"));
   };
 
   const handleSaveMed = (input: MedInput) => {
     if (on.onMedSave) {
       on.onMedSave(input);
-      notify(
-        <GToast style={toastCard}>
-          <GToastTitle style={{ color: pal.strong }}>
-            {input.id ? t("health_toast_saved") : t("health_toast_added")}: {input.name}
-          </GToastTitle>
-        </GToast>,
+      void confirmOnServer(
+        `${input.id ? t("health_toast_saved") : t("health_toast_added")}: ${input.name}`,
       );
     } else soon();
     setExpandedId(null);
@@ -1975,6 +2306,13 @@ export default function HealthLogPattern({
 
   return (
     <View className="flex-1" style={{ backgroundColor: pal.pageBg }}>
+      {/* stage-0013 round 8: the round-7 FIXED-HEADER experiment
+          (header + day picker pinned above the scroll area) was
+          REVERTED on the user's request ("вернём как было
+          изначально, без закреплённого хедера") — the header, the
+          day picker and the sections scroll together again, exactly
+          like the round-6 layout. The round-6/7 icon-only header
+          buttons (the "график" stub + the edit pencil) are KEPT. */}
       <KeyboardAvoidingView
         style={{ flex: 1 }}
         behavior={Platform.OS === "ios" ? "padding" : "height"}
@@ -1991,15 +2329,15 @@ export default function HealthLogPattern({
             scrollYRef.current = e.nativeEvent.contentOffset.y;
           }}
           contentContainerStyle={{
-            paddingTop: insets.top + 12,
-            paddingHorizontal: 18,
-            paddingBottom: insets.bottom + 40,
+            paddingTop: insets.top + 10,
+            paddingHorizontal: 16,
+            paddingBottom: insets.bottom + 32,
           }}
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
         >
           {/* header (Food-style: the selected day) */}
-          <View style={{ marginTop: 4, marginBottom: 16 }}>
+          <View style={{ marginTop: 4, marginBottom: 12 }}>
             <RNText
               style={{
                 color: pal.muted,
@@ -2011,18 +2349,66 @@ export default function HealthLogPattern({
             >
               {fmt.eyebrow(day.date)}
             </RNText>
-            <RNText
-              style={{
-                color: pal.strong,
-                fontSize: 34,
-                fontWeight: "800",
-                letterSpacing: -1,
-                lineHeight: 40,
-                marginTop: 1,
-              }}
-            >
-              {isToday ? t("today") : fmt.weekday(day.date)}
-            </RNText>
+            <View className="flex-row items-center">
+              <RNText
+                style={{
+                  color: pal.strong,
+                  fontSize: 28,
+                  fontWeight: "800",
+                  letterSpacing: -0.8,
+                  lineHeight: 34,
+                  marginTop: 1,
+                }}
+              >
+                {isToday ? t("today") : fmt.weekday(day.date)}
+              </RNText>
+              <View className="flex-1" />
+              {/* stage-0013 round 6 (round 7: gear → pencil): the header
+                  is TWO icon-only buttons — the "график" stub (no action
+                  yet, the chart screen comes later) and the page
+                  edit-mode toggle as an EDIT (pencil) icon without text
+                  (the "Редактировать"/"Готово" pill was dropped). Active
+                  state keeps the chip/emeraldTint visual language so the
+                  mode is visible at a glance. */}
+              <View
+                className="flex-row items-center"
+                style={{ gap: 8, marginTop: 1 }}
+              >
+                <GPressable
+                  onPress={() => undefined} // stub — nothing happens yet
+                  accessibilityLabel={t("health_chart")}
+                  className="items-center justify-center rounded-full"
+                  style={{
+                    width: 32,
+                    height: 32,
+                    backgroundColor: pal.chip,
+                    borderWidth: 1,
+                    borderColor: pal.chipBorder,
+                  }}
+                >
+                  <ChartLine size={16} color={pal.muted} strokeWidth={2.2} />
+                </GPressable>
+                <GPressable
+                  onPress={() => setEditMode((v) => !v)}
+                  accessibilityLabel={editMode ? t("health_done") : t("health_edit")}
+                  accessibilityState={{ selected: editMode }}
+                  className="items-center justify-center rounded-full"
+                  style={{
+                    width: 32,
+                    height: 32,
+                    backgroundColor: editMode ? pal.emeraldTint : pal.chip,
+                    borderWidth: 1,
+                    borderColor: editMode ? pal.emeraldTint : pal.chipBorder,
+                  }}
+                >
+                  <Pencil
+                    size={16}
+                    color={editMode ? pal.emeraldBright : pal.muted}
+                    strokeWidth={2.2}
+                  />
+                </GPressable>
+              </View>
+            </View>
           </View>
 
           <WeekStrip
@@ -2046,6 +2432,7 @@ export default function HealthLogPattern({
                 day={day}
                 meds={meds}
                 editable={slotEditable(day, slotKey)}
+                editMode={editMode}
                 prevWeightKg={prevWeightKg}
                 pal={pal}
                 expandedId={expandedId}
@@ -2053,12 +2440,14 @@ export default function HealthLogPattern({
                 onSaveVital={handleVitalSave}
                 onVitalInvalid={handleVitalInvalid}
                 onTaken={handleTaken}
-                onUndo={handleUndo}
                 onSaveMed={handleSaveMed}
                 onDeleteMed={handleDeleteMed}
                 onFieldFocus={requestFieldVisible}
               />
             ))}
+            {/* user-feedback round: the "in stock" section (hidden when
+                no med's stock is tracked yet) */}
+            <StockCard meds={meds} pal={pal} />
           </Animated.View>
         </ScrollView>
       </KeyboardAvoidingView>

@@ -272,6 +272,8 @@ export function createMed(
     qty?: number;
     unit?: Med["unit"];
     amount?: string | null;
+    /** remaining stock units; omit / null = not tracked */
+    stockCount?: number | null;
     slot: Med["slot"];
     time: string;
   },
@@ -285,6 +287,7 @@ export function createMed(
     qty: data.qty ?? 1,
     unit: data.unit ?? "tablet",
     amount: data.amount ?? null,
+    stockCount: data.stockCount ?? null,
     slot: data.slot,
     time: data.time,
     createdAt: now,
@@ -304,6 +307,8 @@ export function updateMed(
     qty?: number;
     unit?: Med["unit"];
     amount?: string | null;
+    /** remaining stock units; null = stop tracking */
+    stockCount?: number | null;
     slot?: Med["slot"];
     time?: string;
   },
@@ -326,6 +331,52 @@ export function deleteMed(userId: string, id: string): void {
     .where(and(eq(meds.id, id), eq(meds.userId, userId)))
     .run();
   queueOp("meds", "delete", id);
+}
+
+/**
+ * Consume `units` from the med's remaining stock after a "taken" dose
+ * is logged (stage-0013 user-feedback round: the "in stock" section
+ * shows how much is left). `stockCount` NULL = not tracked → no-op;
+ * the count never goes below zero.
+ *
+ * Stage-0013 round 6 — SHARED supply: one physical stock of a med is
+ * shared by ALL of its slot rows (Миртазапин ½ "2 h before sleep" +
+ * ½ "before sleep" is one bottle, tracked on ONE row). When the taken
+ * row itself doesn't track stock, decrement the tracked same-name
+ * sibling instead, so marking EITHER window counts the dose off the
+ * shared supply (½ + ½ → the count drops by a whole tablet/day).
+ * If both rows track stock the row itself is used (the fallback only
+ * fires for an untracked row).
+ */
+export function consumeStock(
+  userId: string,
+  medId: string,
+  units: number,
+): void {
+  if (!Number.isFinite(units) || units <= 0) return;
+  const d = getDb();
+  let row = d
+    .select()
+    .from(meds)
+    .where(and(eq(meds.id, medId), eq(meds.userId, userId)))
+    .get();
+  if (row && row.stockCount == null) {
+    const siblings = d
+      .select()
+      .from(meds)
+      .where(and(eq(meds.userId, userId), eq(meds.name, row.name)))
+      .all();
+    row = siblings.find((s) => s.stockCount != null);
+  }
+  if (!row || row.stockCount == null) return;
+  const next = Math.max(0, row.stockCount - units);
+  const rows = d
+    .update(meds)
+    .set({ stockCount: next, updatedAt: nowIso() })
+    .where(eq(meds.id, row.id))
+    .returning()
+    .all();
+  if (rows.length > 0) queueOp("meds", "upsert", row.id, rows[0]);
 }
 
 // ── Health entries (stage 0011) ──────────────────────────────────────────

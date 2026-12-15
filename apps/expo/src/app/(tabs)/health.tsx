@@ -1,6 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo } from "react";
 import {
+  consumeStock,
   createMed,
   deleteHealth,
   deleteMed,
@@ -16,6 +17,7 @@ import HealthLogPattern, {
   type Data,
 } from "@/components/patterns/medication-reminders";
 import { useToday } from "@/lib/use-today";
+import { syncNow } from "@/data/sync";
 import { useAuth } from "@/store/auth";
 
 /**
@@ -28,7 +30,9 @@ import { useAuth } from "@/store/auth";
  * Writes: local-first `createMed/updateMed/deleteMed` (regimen) and
  * `logVital/logDose/deleteHealth` (records, DB + outbox → server) with
  * query invalidation; the global `onDataChanged → invalidateQueries()`
- * in the tabs layout picks up server pulls.
+ * in the tabs layout picks up server pulls. `onSync` exposes
+ * `syncNow()` so the screen can confirm each write reached the server
+ * before showing its top success notification.
  *
  * The screen's "late evening" rule (yesterday's evening + bedtime stay
  * editable while the local time < 06:00) lives in the pattern — the
@@ -70,6 +74,10 @@ export default function HealthScreen() {
 
     onDoseTaken: (date, med) => {
       logDose(user.id, med.id, med.name, med.slot, date);
+      // user-feedback round: the "in stock" count drops by the dose
+      // qty the moment the window is marked taken (no-op when the
+      // med's stock is not tracked)
+      consumeStock(user.id, med.id, med.qty);
       invalidate();
     },
 
@@ -85,6 +93,7 @@ export default function HealthScreen() {
           qty: input.qty,
           unit: input.unit,
           amount: input.amount,
+          stockCount: input.stockCount ?? null,
           slot: input.slot,
           time: input.time,
         });
@@ -94,6 +103,7 @@ export default function HealthScreen() {
           qty: input.qty,
           unit: input.unit,
           amount: input.amount,
+          stockCount: input.stockCount ?? null,
           slot: input.slot,
           time: input.time,
         });
@@ -105,6 +115,11 @@ export default function HealthScreen() {
       deleteMed(user.id, id);
       invalidate();
     },
+
+    // User-feedback round: the screen calls this after every write and
+    // shows the top success notification only when the server
+    // acknowledged (push of the outbox + pull succeeded).
+    onSync: () => syncNow(),
   };
 
   return <HealthLogPattern data={data} on={on} />;

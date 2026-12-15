@@ -129,8 +129,12 @@ export const meds = sqliteTable(
       .references(() => users.id, { onDelete: "cascade" }),
     /** display name */
     name: text("name").notNull(),
-    /** number of units per dose */
-    qty: integer("qty").notNull().default(1),
+    /**
+     * number of units per dose (stage-0013: fractions — 0.25 / 0.5 /
+     * 0.75 = quarter / half / three-quarter units; the UI renders whole
+     * + fractional dose icons from this value)
+     */
+    qty: real("qty").notNull().default(1),
     /** "tablet" | "capsule" | "puff" | "drop" */
     unit: text("unit", {
       enum: ["tablet", "capsule", "puff", "drop"],
@@ -139,6 +143,14 @@ export const meds = sqliteTable(
       .default("tablet"),
     /** optional dose descriptor, e.g. "50 mg" */
     amount: text("amount"),
+    /**
+     * Remaining stock in units (user-set in the app; NULL = not
+     * tracked). The client decrements it by the dose qty when a
+     * "taken" event is logged (stage-0013 user-feedback round: the
+     * "in stock" section). REAL, like qty, so fractional doses
+     * (¼ / ½ tablet) keep the count exact.
+     */
+    stockCount: real("stock_count"),
     /** morning | evening (2 h before sleep) | bedtime */
     slot: text("slot", { enum: ["morning", "evening", "bedtime"] }).notNull(),
     /** scheduled time, "HH:MM" (24 h, local) — orders rows within the slot */

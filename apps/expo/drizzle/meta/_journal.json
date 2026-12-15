@@ -22,6 +22,20 @@
       "when": 1797271305939,
       "tag": "0002_cynical_the_hood",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "6",
+      "when": 1797330788955,
+      "tag": "0003_careless_stick",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "6",
+      "when": 1797338585144,
+      "tag": "0004_dizzy_the_hunter",
+      "breakpoints": true
     }
   ]
 }

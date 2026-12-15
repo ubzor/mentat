@@ -438,13 +438,33 @@ export const translations: Record<Locale, Dict> = {
     health_pulse_invalid: "Проверьте пульс (20–300)",
     health_weight_invalid: "Проверьте вес (20–400 кг)",
     health_med_name_invalid: "Введите название",
-    health_med_qty_invalid: "Количество — от 1 до 99",
+    health_med_qty_invalid: "Количество — от 0,25 до 99 (шаг 0,25)",
     health_day_empty: "В этот день ничего не записано",
     health_hint:
-      "Круг — отметить приём; значение — вписать в поле справа и нажать OK.",
+      "Галочка — отметить приём; значение — вписать в поле справа и нажать OK.",
     health_toast_saved: "Сохранено",
     health_toast_added: "Добавлено",
     health_toast_removed: "Удалено",
+    // stage 0013: page edit mode + the slot-group checkbox
+    health_edit: "Редактировать",
+    health_done: "Готово",
+    // stage 0013 round 6: the header "график" stub button (icon only)
+    health_chart: "График",
+    med_slot_mark: "Отметить приём этого времени как принятый",
+    // stage 0013 (user-feedback round): the med group's header row
+    health_med_intake: "Приём препаратов",
+    // stage 0013 (user-feedback round): server-confirmation toasts
+    health_toast_dose_marked: "Отмечено",
+    health_toast_send_failed: "Не удалось отправить",
+    // stage 0013 (user-feedback round): the "in stock" section
+    health_stock_title: "В наличии",
+    health_stock_ph: "Остаток",
+    health_stock_out: "Закончился",
+    health_med_stock_invalid: "Остаток — число от 0 до 999 (шаг 0,25)",
+    med_tablet_short: "табл.",
+    med_capsule_short: "капс.",
+    med_puff_short: "доз.",
+    med_drop_short: "капл.",
   },
   en: {
     app_name: "Mentat",
@@ -879,12 +899,32 @@ export const translations: Record<Locale, Dict> = {
     health_pulse_invalid: "Check the pulse (20–300)",
     health_weight_invalid: "Check the weight (20–400 kg)",
     health_med_name_invalid: "Enter a name",
-    health_med_qty_invalid: "Quantity is 1–99",
+    health_med_qty_invalid: "Quantity is 0.25–99, in 0.25 steps",
     health_day_empty: "Nothing was logged this day",
     health_hint:
-      "The circle logs a dose; type the value into the field and press OK.",
+      "The check box marks the whole time window as taken; type the value into the field and press OK.",
     health_toast_saved: "Saved",
     health_toast_added: "Added",
     health_toast_removed: "Removed",
+    // stage 0013: page edit mode + the slot-group checkbox
+    health_edit: "Edit",
+    health_done: "Done",
+    // stage 0013 round 6: the header "chart" stub button (icon only)
+    health_chart: "Chart",
+    med_slot_mark: "Mark this time window's doses as taken",
+    // stage 0013 (user-feedback round): the med group's header row
+    health_med_intake: "Medication intake",
+    // stage 0013 (user-feedback round): server-confirmation toasts
+    health_toast_dose_marked: "Marked as taken",
+    health_toast_send_failed: "Failed to send",
+    // stage 0013 (user-feedback round): the "in stock" section
+    health_stock_title: "In stock",
+    health_stock_ph: "Stock left",
+    health_stock_out: "Out of stock",
+    health_med_stock_invalid: "Stock — a number from 0 to 999 (0.25 steps)",
+    med_tablet_short: "tabs",
+    med_capsule_short: "caps",
+    med_puff_short: "puffs",
+    med_drop_short: "drops",
   },
 };

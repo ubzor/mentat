@@ -78,18 +78,23 @@ export async function syncNow(): Promise<boolean> {
       }
     }
 
-    // 2. Pull server state and replace local tables.
+    // 2. Pull server state and replace local tables. The replacement
+    //    is ONE transaction: if any insert fails, the deletes roll
+    //    back and the local data survives the sync cycle (the last
+    //    good local state is kept rather than an empty one).
     const data = await api.syncAll(token);
-    d.delete(tasks).where(eq(tasks.userId, user.id)).run();
-    d.delete(moneyEntries).where(eq(moneyEntries.userId, user.id)).run();
-    d.delete(foodEntries).where(eq(foodEntries.userId, user.id)).run();
-    d.delete(meds).where(eq(meds.userId, user.id)).run();
-    d.delete(healthEntries).where(eq(healthEntries.userId, user.id)).run();
-    for (const row of data.tasks) d.insert(tasks).values(row).run();
-    for (const row of data.money) d.insert(moneyEntries).values(row).run();
-    for (const row of data.food) d.insert(foodEntries).values(row).run();
-    for (const row of data.meds) d.insert(meds).values(row).run();
-    for (const row of data.health) d.insert(healthEntries).values(row).run();
+    d.transaction((tx) => {
+      tx.delete(tasks).where(eq(tasks.userId, user.id)).run();
+      tx.delete(moneyEntries).where(eq(moneyEntries.userId, user.id)).run();
+      tx.delete(foodEntries).where(eq(foodEntries.userId, user.id)).run();
+      tx.delete(meds).where(eq(meds.userId, user.id)).run();
+      tx.delete(healthEntries).where(eq(healthEntries.userId, user.id)).run();
+      for (const row of data.tasks) tx.insert(tasks).values(row).run();
+      for (const row of data.money) tx.insert(moneyEntries).values(row).run();
+      for (const row of data.food) tx.insert(foodEntries).values(row).run();
+      for (const row of data.meds) tx.insert(meds).values(row).run();
+      for (const row of data.health) tx.insert(healthEntries).values(row).run();
+    });
 
     notify();
     return true;

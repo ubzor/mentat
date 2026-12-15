@@ -47,9 +47,12 @@ const medRow = z.object({
   id: z.string(),
   userId: z.string(),
   name: z.string(),
-  qty: z.number().int(),
+  // stage-0013: fractional doses (0.25 / 0.5 = quarter / half units)
+  qty: z.number().positive().max(99),
   unit: z.enum(["tablet", "capsule", "puff", "drop"]),
   amount: z.string().nullable(),
+  // stage-0013 user-feedback round: remaining stock (NULL = not tracked)
+  stockCount: z.number().nullable(),
   slot: z.enum(["morning", "evening", "bedtime"]),
   time: z.string(),
   createdAt: z.string(),

@@ -1,0 +1,1 @@
+ALTER TABLE `meds` ADD `stock_count` real;
