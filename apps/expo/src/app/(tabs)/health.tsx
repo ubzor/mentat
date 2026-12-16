@@ -9,6 +9,7 @@ import {
   listMeds,
   logDose,
   logVital,
+  setMedStockByName,
   updateMed,
 } from "@/data/local";
 import HealthLogPattern, {
@@ -113,6 +114,14 @@ export default function HealthScreen() {
 
     onMedDelete: (id) => {
       deleteMed(user.id, id);
+      invalidate();
+    },
+
+    // Stage 0016 round 2: the stock card's "Пополнить" form — sets the
+    // shared supply of a med name (the tracking row, or the first row
+    // of that name when tracking starts)
+    onStockSet: (name, stockCount) => {
+      setMedStockByName(user.id, name, stockCount);
       invalidate();
     },
 

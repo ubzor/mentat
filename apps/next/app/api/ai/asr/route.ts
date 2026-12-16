@@ -7,6 +7,12 @@ export const runtime = "nodejs";
  * Base URL of the local GigaAM ASR server as seen by the clients
  * (LAN-reachable for the Android app), e.g. `ws://10.93.0.89:8100`.
  * Returned to the authenticated app so the URL is not baked into the APK.
+ *
+ * Stage 0016 (temporary): the app no longer calls this endpoint — voice
+ * input is non-streaming now (the app records the whole phrase and posts
+ * the WAV to POST /api/ai/transcribe, which the backend forwards to the
+ * cloud ASR endpoint from ASR_API_BASE_URL). The route is kept so the
+ * local streaming path can be restored without re-adding it.
  */
 const ASR_PUBLIC_URL = process.env.ASR_PUBLIC_URL ?? "";
 

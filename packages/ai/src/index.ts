@@ -9,6 +9,14 @@ export interface MentatAIConfig {
   apiKey: string;
   model: string;
   whisperModel: string;
+  /**
+   * Dedicated ASR endpoint (stage 0016, temporary): when all three are
+   * set, `transcribe()` sends the audio there (polza.ai GigaAM v3,
+   * non-streaming) instead of the main endpoint's WHISPER_MODEL.
+   */
+  asrBaseURL: string | null;
+  asrApiKey: string | null;
+  asrModel: string | null;
 }
 
 /**
@@ -25,6 +33,11 @@ export function getAIConfig(): MentatAIConfig {
     apiKey: process.env.AI_API_KEY ?? "mentat-local",
     model: process.env.AI_MODEL ?? "gpt-4o-mini",
     whisperModel: process.env.WHISPER_MODEL ?? "whisper-1",
+    asrBaseURL: process.env.ASR_API_BASE_URL
+      ? process.env.ASR_API_BASE_URL.replace(/\/+$/, "")
+      : null,
+    asrApiKey: process.env.ASR_API_KEY || null,
+    asrModel: process.env.ASR_MODEL || null,
   };
 }
 
@@ -68,6 +81,48 @@ export const ParsedAction = z.discriminatedUnion("type", [
     /** total grams, only if a gram amount is stated in the phrase */
     grams: z.number().optional(),
   }),
+  // Stage 0016: vitals (blood pressure / pulse / weight). The numeric
+  // fields are what gets saved; `title` is a decorative short label in
+  // the user's language (shown in the preview card and toasts).
+  z.object({
+    type: z.literal("health"),
+    /** bp — blood pressure, pulse — pulse rate, weight — body weight */
+    kind: z.enum(["bp", "pulse", "weight"]),
+    title: z.string().min(1),
+    /** systolic, mmHg (bp only) */
+    systolic: z.number().int().optional(),
+    /** diastolic, mmHg (bp only) */
+    diastolic: z.number().int().optional(),
+    /** beats per minute (pulse only) */
+    bpm: z.number().int().optional(),
+    /** kilograms (weight only, decimals allowed) */
+    weightKg: z.number().optional(),
+    /**
+     * Only if the user explicitly names a time of day. The app has
+     * exactly two vital slots (see the rules): morning / bedtime.
+     */
+    slot: z.enum(["morning", "bedtime"]).optional(),
+  }),
+  // Stage 0016 round 2: topping up a medication's remaining supply
+  // (the "Пополнения" card on the Health tab). `medName` is what gets
+  // matched against the user's regimen app-side; `title` is the
+  // decorative short label (the confirm card and the auto-mode toast),
+  // the numeric `amount` + `op` are what gets written.
+  z.object({
+    type: z.literal("stock"),
+    /** decorative label in the user's language (e.g. "Золофт +28") */
+    title: z.string().min(1),
+    /** the medication name as the user said it */
+    medName: z.string().min(1),
+    /**
+     * "add" — top the remaining stock UP BY amount ("Пополни Золофт на
+     * 28 таблеток"); "set" — set the remaining stock TO amount
+     * ("Установи количество таблеток у Золофт равное 29").
+     */
+    op: z.enum(["add", "set"]),
+    /** units (tablets / capsules / ...), decimals allowed ("половина" → 0.5) */
+    amount: z.number(),
+  }),
 ]);
 
 export type ParsedAction = z.infer<typeof ParsedAction>;
@@ -81,6 +136,8 @@ const RULES_RU = `Разбери фразу пользователя на отд
 - task: задача или напоминание. Поля: title (название), note (заметка, если есть), date (дата YYYY-MM-DD, только если указана).
 - money: трата, покупка или доход. Поля: title (что), amountCents (сумма в копейках: число, указанное пользователем, умножить на 100, например "250" -> 25000), entryType ("expense" — расход, "purchase" — покупка, "income" — доход), category (категория: "food" — еда, напитки, кафе, рестораны; "transport" — транспорт, бензин, такси; "shopping" — одежда, товары, электроника; "bills" — коммуналка, интернет, подписки, услуги; "other" — переводы, зарплата, кэшбэк, всё остальное), date (YYYY-MM-DD, если указана).
 - food: приём пищи. Поля: title (название продукта без указания количества, например "гречка"), kcal (калории в ккал — если не указаны, реалистично оцени ВСЮ съеденную порцию: если в фразе есть граммы, пересчитай на них, а не на 100 г), protein/fat/carbs (граммы — для ВСЕЙ съеденной порции в готовом виде, а не на 100 г), grams (общие граммы — только если количество в граммах прямо указано в фразе; это вес готовой еды). ВАЖНО: оценивай еду в ГОТОВОМ виде, готовую к употреблению (варёная каша, а не сухая крупа). Ориентиры для готовой еды (ккал на 100 г): гречка варёная — 110 (не 340, как у сухой крупы!), рис варёный — 130, макароны варёные — 130, куриная грудка готовая — 165.
+- health: запись измерения давления, пульса или веса. Поля: kind — "bp" (давление), "pulse" (пульс) или "weight" (вес); title — короткая подпись на языке пользователя (например "Давление 113/71", "Пульс 67", "Вес 89,5"). Для kind "bp": systolic и diastolic — ДВА числа из "X на Y" (например "давление 113 на 71" → systolic=113, diastolic=71); это ОДНО действие health, а не два. Для kind "pulse": bpm — частота пульса в ударах в минуту. Для kind "weight": weightKg — вес в килограммах (дробная часть допустима, "89,5" → 89.5). slot — ТОЛЬКО если время суток прямо названо в фразе: "morning" (утро/утром) или "bedtime" (вечер/вечером/перед сном/до сна/на ночь); если время не названо — поле slot не присылай.
+- stock: пополнение запаса препарата (сколько таблеток/капсул ещё осталось в приложении). Поля: title — короткая подпись на языке пользователя (например "Золофт +28" для пополнения, "Золофт = 29" для установки); medName — название препарата ТАК, как его назвал пользователь (например "Золофт"); op — "add", если запас пополняют НА количество ("пополни Золофт на 28 таблеток", "добавь 28 таблеток к Миртазепину"), и "set", если устанавливают/записывают КОНКРЕТНЫЙ остаток ("установи количество таблеток у Золофт равное 29", "запас Золофта теперь 29"); amount — число (дробное допустимо, "половина" → 0.5). ВАЖНО: это НЕ измерение здоровья (health) и НЕ трата (money) — это изменение запаса препарата.
 Если в фразе нет ни одного понятного действия — верни пустой массив actions.
 Возвращай только то, что прямо сказано в фразе, не выдумывай детали.`;
 
@@ -89,6 +146,8 @@ Possible action types:
 - task: a task or reminder. Fields: title, note (if any), date (YYYY-MM-DD, only if mentioned).
 - money: an expense, purchase or income. Fields: title, amountCents (smallest currency unit: the number the user said multiplied by 100, e.g. "250" -> 25000), entryType ("expense" | "purchase" | "income"), category (the category: "food" — food, drinks, cafes, restaurants; "transport" — transit, fuel, taxi; "shopping" — clothing, goods, electronics; "bills" — utilities, internet, subscriptions, services; "other" — transfers, salary, cashback, everything else), date (YYYY-MM-DD, if mentioned).
 - food: a meal. Fields: title (the food name WITHOUT the amount, e.g. "buckwheat"), kcal (kilocalories — if not stated, estimate the WHOLE eaten portion realistically: if the phrase states grams, scale to them, not to 100 g), protein/fat/carbs (grams — for the WHOLE eaten portion in its ready state, not per 100 g), grams (total grams — only if a gram amount is explicitly stated in the phrase; that is the weight of the ready food). IMPORTANT: estimate food in its COOKED, ready-to-eat state (cooked porridge, not dry groats). Reference values for ready food (kcal per 100 g): cooked buckwheat — 110 (not 340 like dry groats!), cooked rice — 130, cooked pasta — 130, cooked chicken breast — 165.
+- health: logging a blood pressure / pulse / weight measurement. Fields: kind — "bp", "pulse" or "weight"; title — a short label in the user's language (e.g. "BP 113/71", "Pulse 67", "Weight 89.5"). For kind "bp": systolic and diastolic — the TWO numbers of "X over Y" (e.g. "blood pressure 113 over 71" → systolic=113, diastolic=71); this is ONE health action, not two. For kind "pulse": bpm — pulse rate in beats per minute. For kind "weight": weightKg — kilograms (decimals allowed, "89.5" → 89.5). slot — ONLY if a time of day is explicitly stated: "morning" (morning) or "bedtime" (evening / before sleep / at night); if not stated, do NOT send the slot field.
+- stock: refilling a medication's remaining supply (how many tablets/capsules are left in the app). Fields: title — a short label in the user's language (e.g. "Zoloft +28" for a top-up, "Zoloft = 29" for setting); medName — the medication name exactly as the user said it (e.g. "Zoloft"); op — "add" when the supply is topped up BY an amount ("refill Zoloft by 28 tablets", "add 28 tablets to Mirtazapine"), "set" when a SPECIFIC remaining count is set/entered ("set the number of Zoloft tablets to 29", "the Zoloft stock is now 29"); amount — the number (decimals allowed, "half" → 0.5). IMPORTANT: this is NOT a health measurement (health) and NOT an expense (money) — it changes a medication's remaining supply.
 If there is no recognizable action in the phrase, return an empty actions array.
 Return only what is explicitly stated in the phrase; do not invent details.`;
 
@@ -217,21 +276,29 @@ function base64ToBytes(b64: string) {
 /**
  * Transcribes audio (base64) to text via the Whisper-compatible
  * /audio/transcriptions endpoint of the configured endpoint.
+ *
+ * Stage 0016 (temporary): when the dedicated ASR endpoint is configured
+ * (ASR_API_BASE_URL / ASR_API_KEY / ASR_MODEL — polza.ai GigaAM v3,
+ * non-streaming) the file goes there; otherwise the main endpoint's
+ * WHISPER_MODEL.
  */
 export async function transcribe(
   audioBase64: string,
   mimeType: string = "audio/webm",
 ): Promise<string> {
   const cfg = getAIConfig();
+  const base = cfg.asrBaseURL ?? cfg.baseURL;
+  const key = cfg.asrApiKey ?? cfg.apiKey;
+  const model = cfg.asrModel ?? cfg.whisperModel;
   const bytes = base64ToBytes(audioBase64);
   const ext = MIME_EXT[mimeType] ?? "webm";
   const form = new FormData();
-  form.append("model", cfg.whisperModel);
+  form.append("model", model);
   form.append("file", new Blob([bytes], { type: mimeType }), `audio.${ext}`);
 
-  const res = await fetch(`${cfg.baseURL}/audio/transcriptions`, {
+  const res = await fetch(`${base}/audio/transcriptions`, {
     method: "POST",
-    headers: { Authorization: `Bearer ${cfg.apiKey}` },
+    headers: { Authorization: `Bearer ${key}` },
     body: form,
   });
   if (!res.ok) {

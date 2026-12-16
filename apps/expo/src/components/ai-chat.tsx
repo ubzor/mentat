@@ -35,12 +35,15 @@ import Svg, {
 import {
   CheckSquare,
   ChevronLeft,
+  HeartPulse,
   Mic,
+  Pill,
   Square,
   Utensils,
   Wallet,
   type LucideIcon,
 } from "lucide-react-native";
+import { resolveVitalTarget, today } from "@/data/actions";
 import { closeChat, confirmVoiceActions, stopVoice } from "@/lib/voice-engine";
 import { useLocale } from "@/i18n";
 import { useAppScheme } from "@/store/theme";
@@ -53,8 +56,10 @@ import { useVoice } from "@/store/voice";
  * apply). Instead of the pattern's demo conversation it renders the live
  * voice session of the "Подтверждать действия" flow:
  *
- *   user bubble     — GigaAM's live partials while recording, final text
- *                     afterwards (the recognized phrase);
+ *   user bubble     — «Говорите…» while recording (stage 0016 pt.2: the
+ *                     cloud ASR is non-streaming, so there are no live
+ *                     partials — the final text appears at once), final
+ *                     text afterwards (the recognized phrase);
  *   assistant reply — a confirmation of the command: intro line (word
  *                     by word, like the pattern's streamed answers), a
  *                     read-only card of the parsed actions, the real
@@ -325,10 +330,37 @@ const TYPE_META: Record<ParsedAction["type"], { key: string; Icon: LucideIcon }>
   food: { key: "chat_action_food", Icon: Utensils },
   task: { key: "chat_action_task", Icon: CheckSquare },
   money: { key: "chat_action_money", Icon: Wallet },
+  health: { key: "chat_action_health", Icon: HeartPulse },
+  stock: { key: "chat_action_stock", Icon: Pill },
 };
 
 /** One detail line per action type (read-only card). */
 function actionDetail(action: ParsedAction, t: (key: string) => string): string {
+  if (action.type === "health") {
+    // Stage 0016: value + unit, then the slot the vital will be saved
+    // into (explicit from the phrase, or the time-of-day default).
+    const parts: string[] = [];
+    if (action.kind === "bp") {
+      parts.push(`${action.systolic ?? "—"}/${action.diastolic ?? "—"} ${t("health_mmhg")}`);
+    } else if (action.kind === "pulse") {
+      parts.push(`${action.bpm ?? "—"} ${t("health_bpm")}`);
+    } else {
+      parts.push(`${action.weightKg ?? "—"} ${t("health_kg")}`);
+    }
+    const target = resolveVitalTarget(action.slot);
+    parts.push(t(target.slot === "morning" ? "med_morning" : "health_bedtime"));
+    // Pre-06:00 the default target is YESTERDAY's bedtime row — show the
+    // date so the user sees which day the value will land on.
+    if (target.date !== today()) parts.push(target.date);
+    return parts.join(" · ");
+  }
+  if (action.type === "stock") {
+    // Stage 0016 round 2: the supply operation + the number (the med
+    // name is the card title row above).
+    return action.op === "add"
+      ? t("stock_op_add").replace("{n}", String(action.amount))
+      : t("stock_op_set").replace("{n}", String(action.amount));
+  }
   if (action.type === "food") {
     const parts = [`${action.kcal} ${t("kcal")}`];
     if (action.grams != null) parts.push(`${action.grams} ${t("grams")}`);
@@ -747,7 +779,10 @@ export function AiChat() {
               transcript ||
               (status === "connecting" ? t("voice_connecting") : t("voice_wait"))
             }
-            liveCaret={status === "listening" && transcript.length > 0}
+            // Stage 0016 pt.2: no live partials (non-streaming ASR) — the
+            // blinking caret while "listening" is the only sign the mic
+            // is capturing.
+            liveCaret={status === "listening"}
           />
 
           <View style={{ gap: 12 }}>

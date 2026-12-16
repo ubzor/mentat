@@ -128,6 +128,7 @@ import {
   MoonStar,
   Pencil,
   Plus,
+  RefreshCw,
   Scale,
   Sunrise,
   Trash2,
@@ -202,6 +203,19 @@ function usePalette() {
     divider: dark ? "#24272F" : "#E6E9ED",
     danger: dark ? "#FCA5A5" : "#DC2626",
     amber: "#F59E0B",
+    // stage 0016: the stock section rebuilt on the stage-0009 Refills
+    // design — its card border/shadow + the status-pill colours (all
+    // values restored from the stage-0009 palette; the out-of-stock
+    // TEXT colour was pal.pink, which equals today's pal.danger)
+    refillsBorder: dark ? "rgba(16,185,129,0.18)" : "#E0E4E9",
+    refillsShadow: dark
+      ? sh("#10B981", 0.14, 26, 10)
+      : sh("#0D0F14", 0.07, 22, 12),
+    // the non-critical status text + supply-bar colour (the stage-0009
+    // pal.amber — NOT the dose-glyph amber above, which is #F59E0B)
+    refillsAmber: dark ? "#FBBF24" : "#B45309",
+    pinkBg: dark ? "rgba(252,165,165,0.14)" : "rgba(220,38,38,0.08)",
+    amberBg: dark ? "rgba(251,191,36,0.15)" : "rgba(180,83,9,0.09)",
     plusCircleBorder: dark ? "#565B65" : "#A4A9B3",
     // stage-0013 user-feedback round: the old per-med medText colour
     // map was dropped with the 6-colour glyph set — the dose icons are
@@ -321,6 +335,12 @@ export type Actions = {
   /** Delete a regimen row. */
   onMedDelete?: (id: string) => void;
   /**
+   * Set the shared remaining supply of a med name (stage 0016 round 2:
+   * the "Пополнить" form on the stock card) — the tab resolves the
+   * tracking row and writes through the local data layer.
+   */
+  onStockSet?: (name: string, stockCount: number) => void;
+  /**
    * Push the pending local writes to the server (and pull the latest
    * state) — the offline-first confirmation step. Resolves true when
    * the server acknowledged the outbox; the screen shows the top
@@ -432,8 +452,25 @@ function useFmt() {
       // two decimal places (19,75 in ru)
       num2: (n: number) =>
         n.toLocaleString(tag, { maximumFractionDigits: 2 }),
+      // the Refills card's "Fill by {date}" (stage-0009 "Nov 17" style)
+      fillBy: (d: Date) =>
+        d.toLocaleDateString(tag, { month: "short", day: "numeric" }),
     };
   }, [tag]);
+}
+
+/** ru/en plural for counters (1 / 2-4 / 5+) — the "Refill in N days"
+ *  status label (same helper as nutrition-log.tsx). */
+function usePlural() {
+  const { locale } = useLocale();
+  return (n: number, one: string, few: string, many: string) => {
+    if (locale !== "ru") return n === 1 ? one : many;
+    const mod10 = n % 10,
+      mod100 = n % 100;
+    if (mod10 === 1 && mod100 !== 11) return one;
+    if (mod10 >= 2 && mod10 <= 4 && (mod100 < 10 || mod100 >= 20)) return few;
+    return many;
+  };
 }
 
 // ─── Contract helpers ───────────────────────────────────────────────────────
@@ -1839,118 +1876,430 @@ function AddMedRow({
 // ─── Stock section (user-feedback round: the "in stock" card) ──────────────
 
 /**
- * The "in stock" section (restored on the user's request after the
- * stage-0013 rework dropped the stage-0009 Refills card): one row per
- * med whose remaining stock the user tracks (`stockCount != null`),
- * the count + the unit's short form on the right. Zero = the
- * danger-coloured "out of stock" label. Hidden when no med is tracked
- * yet (the value is entered in the med form's stock field, edit mode).
- * Regimen-level info — not day-specific, so it sits at the bottom of
- * the page under the three slot sections.
+ * The "in stock" section (stage 0016 user-feedback round: rebuilt on
+ * the stage-0009 "Refills" card design — the emerald-bordered elevated
+ * card, the subtitle, the "Пополнить" pill, and one row per med: the
+ * dose-glyph chip, name, the supply bar, the remaining count and the
+ * status pill).
+ *
+ * Round 2 (user decisions): ALL tracked meds are listed — not only the
+ * ones running out within 3 weeks (the subtitle still counts those).
+ * The supply bar is a STATUS indicator, not a percentage of a pack:
+ *  - RED   — out of stock (0 left): bar empty, "Нет в наличии";
+ *  - AMBER — less than a week of supply left (`LOW_STOCK_DAYS`): bar
+ *    proportional to days left / 7;
+ *  - GREEN — a week or more left: bar FULL ("целиком заполненная").
+ * The right-side date label of row 1 is always shown: "Заказать до
+ * {date}" while the med needs action (out of stock / under a week),
+ * "Хватит до {date}" for the green ones (so the green rows carry NO
+ * status pill — the date would be printed twice).
+ *
+ * Round 3 (user decisions): the "Пополнить" pill does NOT open a
+ * modal — it switches the block into INLINE editing: each row's count
+ * becomes an editable field (in place of the supply bar), and two
+ * buttons appear at the bottom of the block, "Отмена" / "Сохранить".
+ * Save goes through `onStockSave` (one shared-supply write per
+ * changed med name).
+ *
+ * Everything is COMPUTED from the regimen (the stage-0009 sample
+ * fields — pack total, pharmacy, last-filled date — the real data
+ * model does not have): one row per MED NAME (a med taken twice a day
+ * lives in two regimen rows; its stock sums the tracked rows, its
+ * daily dose ALL rows of that name); "days left" = stock / daily dose.
+ * Hidden when no med is tracked (stock is entered in the med form's
+ * stock field, edit mode). Regimen-level info — not day-specific, so
+ * it sits at the bottom of the page under the three slot sections.
  */
-function StockCard({ meds, pal }: { meds: MedDef[]; pal: Palette }) {
+const REFILL_HORIZON_DAYS = 21; // the subtitle's "within 3 weeks"
+const LOW_STOCK_DAYS = 7; // under a week left → the amber status
+
+function StockCard({
+  meds,
+  pal,
+  onStockSave,
+}: {
+  meds: MedDef[];
+  pal: Palette;
+  onStockSave: (entries: { name: string; stockCount: number }[]) => void;
+}) {
   const { t } = useLocale();
   const fmt = useFmt();
-  // keeps the regimen's own order (slot → time → createdAt)
-  const tracked = meds.filter((m) => m.stockCount != null);
-  if (tracked.length === 0) return null;
+  const plural = usePlural();
+  /** inline editing mode (round 3: the "Пополнить" form is NOT a
+      modal — the block itself turns into editable rows + the
+      "Отмена" / "Сохранить" buttons at its bottom) */
+  const [editing, setEditing] = useState(false);
+  /** draft inputs, keyed by lower-cased med name */
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
+
+  // one entry per med name (case-insensitive): the stock sums the rows
+  // that track it, the daily dose sums ALL rows of that name
+  type StockEntry = {
+    name: string;
+    amount: string | null;
+    unit: MedUnit;
+    tracked: boolean;
+    left: number;
+    dailyDose: number;
+    daysLeft: number; // Infinity when dailyDose === 0
+  };
+  const byName = new Map<string, Omit<StockEntry, "daysLeft">>();
+  for (const m of meds) {
+    const key = m.name.trim().toLowerCase();
+    const e =
+      byName.get(key) ??
+      {
+        name: m.name,
+        amount: m.amount,
+        unit: m.unit,
+        tracked: false,
+        left: 0,
+        dailyDose: 0,
+      };
+    e.dailyDose += m.qty;
+    if (m.stockCount != null) {
+      e.tracked = true;
+      e.left += m.stockCount;
+    }
+    byName.set(key, e);
+  }
+  // the card lists EVERY tracked med (round 2), most urgent first
+  const items = [...byName.values()]
+    .filter((e) => e.tracked)
+    .map((e) => ({
+      ...e,
+      daysLeft: e.dailyDose > 0 ? e.left / e.dailyDose : Infinity,
+    }))
+    .sort((a, b) => a.daysLeft - b.daysLeft);
+  if (items.length === 0) return null;
+
+  // the subtitle still counts what runs out within 3 weeks (or at all)
+  const lowCount = items.filter(
+    (e) =>
+      e.left <= 0 ||
+      (Number.isFinite(e.daysLeft) && e.daysLeft <= REFILL_HORIZON_DAYS),
+  ).length;
+
+  const now = new Date();
+  const addDays = (days: number) =>
+    new Date(now.getFullYear(), now.getMonth(), now.getDate() + days);
+
+  // ── inline editing ────────────────────────────────────────────────────
+  const startEditing = () => {
+    const d: Record<string, string> = {};
+    for (const e of items) {
+      const key = e.name.trim().toLowerCase();
+      d[key] = e.left > 0 ? fmt.num2(e.left) : "0";
+    }
+    setDrafts(d);
+    setEditing(true);
+  };
+
+  const cancelEditing = () => setEditing(false);
+
+  const saveEditing = () => {
+    const changed: { name: string; stockCount: number }[] = [];
+    for (const e of items) {
+      const key = e.name.trim().toLowerCase();
+      const raw = (drafts[key] ?? "").trim().replace(",", ".");
+      if (raw === "") continue; // blank → leave the med as it is
+      const v = Number(raw);
+      if (!Number.isFinite(v) || v < 0) continue;
+      const next = Math.round(v * 100) / 100;
+      if (next === e.left) continue; // unchanged
+      changed.push({ name: e.name, stockCount: next });
+    }
+    setEditing(false);
+    if (changed.length > 0) onStockSave(changed);
+  };
+
   return (
     <View
+      className="rounded-[24px]"
       style={{
         marginTop: 18,
-        borderRadius: 16,
-        backgroundColor: pal.row,
+        backgroundColor: pal.elevated,
         borderWidth: 1,
-        borderColor: pal.rowBorder,
-        overflow: "hidden",
-        ...(!pal.dark ? pal.rowShadow : {}),
-        elevation: pal.dark ? 0 : 2,
+        borderColor: pal.refillsBorder,
+        padding: 16,
+        ...pal.refillsShadow,
+        elevation: 4,
       }}
-      accessibilityLabel={t("health_stock_title")}
+      accessibilityLabel={t("med_refills")}
     >
-      <RNText
-        style={{
-          color: pal.muted,
-          fontSize: 11.5,
-          fontWeight: "700",
-          letterSpacing: 1,
-          textTransform: "uppercase",
-          paddingLeft: 12,
-          paddingRight: 12,
-          paddingTop: 10,
-          paddingBottom: 6,
-        }}
-      >
-        {t("health_stock_title")}
-      </RNText>
-      {tracked.map((m, i) => (
-        <View
-          key={m.id}
-          className="flex-row items-center"
+      <View className="flex-row items-center justify-between">
+        <View style={{ gap: 2 }}>
+          <RNText
+            style={{
+              color: pal.strong,
+              fontSize: 17,
+              fontWeight: "800",
+              letterSpacing: -0.3,
+            }}
+          >
+            {t("med_refills")}
+          </RNText>
+          <RNText style={{ color: pal.muted, fontSize: 13, fontWeight: "500" }}>
+            {t("med_refills_sub").replace("{n}", String(lowCount))}
+          </RNText>
+        </View>
+        <GPressable
+          onPress={startEditing}
+          accessibilityLabel={t("med_refill_stock")}
+          className="flex-row items-center justify-center rounded-full"
           style={{
-            height: 42,
-            paddingLeft: 12,
-            paddingRight: 12,
-            borderTopWidth: i > 0 ? 1 : 0,
-            borderTopColor: pal.divider,
-            gap: 12,
+            height: 32,
+            paddingHorizontal: 12,
+            gap: 5,
+            backgroundColor: pal.emeraldTint,
           }}
         >
-          <View className="flex-1" style={{ gap: 1 }}>
-            <RNText
-              numberOfLines={1}
+          <RefreshCw size={14} color={pal.emeraldBright} strokeWidth={2.4} />
+          <RNText
+            style={{
+              color: pal.emeraldBright,
+              fontSize: 12.5,
+              fontWeight: "700",
+            }}
+          >
+            {t("med_refill_stock")}
+          </RNText>
+        </GPressable>
+      </View>
+
+      {items.map((item, idx) => {
+        const key = item.name.trim().toLowerCase();
+        const isOos = item.left <= 0;
+        const isLow =
+          !isOos &&
+          Number.isFinite(item.daysLeft) &&
+          item.daysLeft < LOW_STOCK_DAYS;
+        const needsAction = isOos || isLow;
+        const days = Math.max(1, Math.ceil(item.daysLeft));
+        // the right-side date label is ALWAYS shown (round 3):
+        // "Заказать до {date}" while the med needs action (out of
+        // stock / under a week), "Хватит до {date}" for the green ones
+        // — so the green rows carry NO status pill (the date would be
+        // printed twice)
+        const dateLabel = needsAction
+          ? t("med_fill_by").replace(
+              "{date}",
+              fmt.fillBy(addDays(isOos ? 0 : days)),
+            )
+          : t("med_stock_ok").replace("{date}", fmt.fillBy(addDays(days)));
+        // the pill only exists for the action states (round 3)
+        const statusLabel = isOos
+          ? t("med_oos_order")
+          : item.daysLeft <= 1
+            ? t("med_refill_tomorrow")
+            : t("med_refill_in")
+                .replace("{n}", String(days))
+                .replace(
+                  "{unit}",
+                  plural(
+                    days,
+                    t("med_refill_in_one"),
+                    t("med_refill_in_few"),
+                    t("med_refill_in_many"),
+                  ),
+                );
+        const statusColor = isOos ? pal.danger : pal.refillsAmber;
+        const statusBg = isOos ? pal.pinkBg : pal.amberBg;
+        const barPct = isOos
+          ? 0
+          : isLow
+            ? Math.min(100, (item.daysLeft / LOW_STOCK_DAYS) * 100)
+            : 100;
+        const barColor = isOos ? pal.danger : isLow ? pal.refillsAmber : pal.emerald;
+        return (
+          <View
+            key={item.name}
+            className="flex-row"
+            style={{
+              paddingTop: 14,
+              paddingBottom: idx === items.length - 1 ? 0 : 14,
+              gap: 12,
+            }}
+          >
+            <View
+              className="items-center justify-center rounded-[13px]"
               style={{
-                color: pal.strong,
-                fontSize: 15,
-                fontWeight: "700",
-                letterSpacing: -0.2,
+                width: 40,
+                height: 40,
+                backgroundColor: tint(DOSE_ICON_COLOR, pal.dark ? 0.22 : 0.16),
+              }}
+              accessibilityElementsHidden
+            >
+              <DoseGlyph fraction={1} width={24} height={24} />
+            </View>
+            <View className="flex-1" style={{ gap: 8 }}>
+              <View className="flex-row items-center justify-between">
+                <View className="flex-row items-baseline" style={{ gap: 4 }}>
+                  <RNText
+                    numberOfLines={1}
+                    style={{
+                      color: pal.strong,
+                      fontSize: 15,
+                      fontWeight: "700",
+                      letterSpacing: -0.2,
+                    }}
+                  >
+                    {item.name}
+                  </RNText>
+                  {item.amount ? (
+                    <RNText
+                      style={{
+                        color: pal.muted,
+                        fontSize: 12.5,
+                        fontWeight: "600",
+                        letterSpacing: -0.2,
+                      }}
+                    >
+                      {item.amount}
+                    </RNText>
+                  ) : null}
+                </View>
+                <RNText
+                  style={{
+                    color: pal.muted,
+                    fontSize: 11.5,
+                    fontWeight: "700",
+                  }}
+                >
+                  {dateLabel}
+                </RNText>
+              </View>
+              {/* round 3: inline editing — the count becomes an input
+                  (in place of the supply bar); the pill row is hidden
+                  while editing */}
+              {editing ? (
+                <View className="flex-row items-center" style={{ gap: 8 }}>
+                  <TextInput
+                    value={drafts[key] ?? ""}
+                    onChangeText={(v) =>
+                      setDrafts((prev) => ({ ...prev, [key]: v }))
+                    }
+                    keyboardType="decimal-pad"
+                    placeholder="0"
+                    placeholderTextColor={pal.faint}
+                    style={{
+                      flex: 1,
+                      height: 40,
+                      borderRadius: 10,
+                      backgroundColor: pal.chip,
+                      borderWidth: 1,
+                      borderColor: pal.chipBorder,
+                      paddingHorizontal: 10,
+                      color: pal.strong,
+                      fontSize: 15,
+                      fontWeight: "700",
+                      textAlign: "right",
+                    }}
+                  />
+                  <RNText
+                    style={{
+                      color: pal.muted,
+                      fontSize: 11.5,
+                      fontWeight: "600",
+                    }}
+                  >
+                    {t(`med_${item.unit}_short`)}
+                  </RNText>
+                </View>
+              ) : (
+                <View className="flex-row items-center" style={{ gap: 8 }}>
+                  <View
+                    className="flex-1 overflow-hidden rounded-[3px]"
+                    style={{ height: 5, backgroundColor: pal.track }}
+                    accessibilityElementsHidden
+                  >
+                    <View
+                      style={{
+                        height: 5,
+                        width: `${barPct}%`,
+                        backgroundColor: barColor,
+                      }}
+                      accessibilityElementsHidden
+                    />
+                  </View>
+                  <RNText
+                    style={{
+                      color: pal.muted,
+                      fontSize: 11.5,
+                      fontWeight: "600",
+                    }}
+                  >
+                    {fmt.num2(item.left)} {t(`med_${item.unit}_short`)}
+                  </RNText>
+                </View>
+              )}
+              {!editing && needsAction ? (
+                <View
+                  className="flex-row items-center rounded-full"
+                  style={{
+                    alignSelf: "flex-start",
+                    height: 22,
+                    paddingHorizontal: 8,
+                    gap: 5,
+                    backgroundColor: statusBg,
+                  }}
+                  accessibilityElementsHidden
+                >
+                  <RefreshCw size={11} color={statusColor} strokeWidth={2.6} />
+                  <RNText
+                    style={{
+                      color: statusColor,
+                      fontSize: 11.5,
+                      fontWeight: "700",
+                    }}
+                  >
+                    {statusLabel}
+                  </RNText>
+                </View>
+              ) : null}
+            </View>
+          </View>
+        );
+      })}
+
+      {/* ── round 3: the inline-editing buttons at the block's bottom ── */}
+      {editing ? (
+        <View className="flex-row items-center" style={{ marginTop: 14, gap: 10 }}>
+          <GPressable
+            onPress={cancelEditing}
+            accessibilityLabel={t("cancel")}
+            className="flex-1 items-center justify-center rounded-full"
+            style={{
+              height: 44,
+              borderWidth: 1,
+              borderColor: pal.chipBorder,
+              backgroundColor: pal.chip,
+            }}
+          >
+            <RNText
+              style={{ color: pal.strong, fontSize: 14, fontWeight: "700" }}
+            >
+              {t("cancel")}
+            </RNText>
+          </GPressable>
+          <GPressable
+            onPress={saveEditing}
+            accessibilityLabel={t("med_stock_save")}
+            className="flex-1 items-center justify-center rounded-full"
+            style={{ height: 44, backgroundColor: pal.emeraldTint }}
+          >
+            <RNText
+              style={{
+                color: pal.emeraldBright,
+                fontSize: 14,
+                fontWeight: "800",
               }}
             >
-              {m.name}
+              {t("med_stock_save")}
             </RNText>
-            {m.amount ? (
-              <RNText
-                numberOfLines={1}
-                style={{
-                  color: pal.muted,
-                  fontSize: 12,
-                  fontWeight: "500",
-                }}
-              >
-                {m.amount}
-              </RNText>
-            ) : null}
-          </View>
-          {m.stockCount === 0 ? (
-            <RNText
-              style={{ color: pal.danger, fontSize: 13, fontWeight: "700" }}
-            >
-              {t("health_stock_out")}
-            </RNText>
-          ) : (
-            <View className="flex-row items-baseline" style={{ gap: 4 }}>
-              <RNText
-                style={{
-                  color: pal.strong,
-                  fontSize: 15,
-                  fontWeight: "800",
-                }}
-              >
-                {fmt.num2(m.stockCount ?? 0)}
-              </RNText>
-              <RNText
-                style={{
-                  color: pal.muted,
-                  fontSize: 12.5,
-                  fontWeight: "500",
-                }}
-              >
-                {t(`med_${m.unit}_short`)}
-              </RNText>
-            </View>
-          )}
+          </GPressable>
         </View>
-      ))}
+      ) : null}
     </View>
   );
 }
@@ -2304,6 +2653,16 @@ export default function HealthLogPattern({
     setExpandedId(null);
   };
 
+  // Stage 0016 round 2: the stock card's "Пополнить" form saves SEVERAL
+  // med supplies at once — the local writes happen per med, but the
+  // server confirmation (sync + ONE top toast) must happen once.
+  const handleStockSave = (entries: { name: string; stockCount: number }[]) => {
+    if (on.onStockSet) {
+      for (const e of entries) on.onStockSet(e.name, e.stockCount);
+      void confirmOnServer(t("med_stock_saved"));
+    } else soon();
+  };
+
   return (
     <View className="flex-1" style={{ backgroundColor: pal.pageBg }}>
       {/* stage-0013 round 8: the round-7 FIXED-HEADER experiment
@@ -2447,7 +2806,7 @@ export default function HealthLogPattern({
             ))}
             {/* user-feedback round: the "in stock" section (hidden when
                 no med's stock is tracked yet) */}
-            <StockCard meds={meds} pal={pal} />
+            <StockCard meds={meds} pal={pal} onStockSave={handleStockSave} />
           </Animated.View>
         </ScrollView>
       </KeyboardAvoidingView>

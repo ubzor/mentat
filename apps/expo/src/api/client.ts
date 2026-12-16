@@ -129,14 +129,6 @@ export const api = {
       token,
     }),
 
-  /**
-   * Stage 0010: base URL (ws://…) of the local GigaAM ASR server. The
-   * app then opens `${url}/stream?token=…` directly and streams PCM16
-   * 16 kHz frames over WebSocket.
-   */
-  aiAsrUrl: (token: string) =>
-    request<{ url: string }>("/api/ai/asr", { token }),
-
   /** Manual food add: name + grams → the server AI estimates the values. */
   aiFoodEstimate: (title: string, grams: number, token: string) =>
     request<{ kcal: number; protein: number; fat: number; carbs: number }>(
@@ -148,6 +140,12 @@ export const api = {
       },
     ),
 
+  /**
+   * Stage 0016 (temporary): transcribes a whole recording (base64 WAV)
+   * through the backend, which sends it to the configured cloud ASR
+   * endpoint (polza.ai GigaAM v3, non-streaming). Returns the final
+   * text — there are no live partials anymore.
+   */
   aiTranscribe: (audioBase64: string, mimeType: string, token: string) =>
     request<{ text: string }>("/api/ai/transcribe", {
       method: "POST",

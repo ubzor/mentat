@@ -12,13 +12,23 @@
     streaming ASR server on port 8100 (model loaded at startup, ~5 s on
     CPU). Ctrl+C at the root stops both.)
 - **Web UI:** `http://10.93.0.89:3000` (LAN) or `http://localhost:3000`
-- **ASR server:** `http://10.93.0.89:8100` (WS endpoint `/stream`, health
-  `GET /health`). Source: `/var/www/gigaam/asr_server.py` (note: the GigaAM
-  checkout was renamed from `/var/www/giagaam` on 2026-12-14, stage 0010).
-  Voice path: app mic → PCM16 16 kHz mono over WS (URL obtained from the
-  authenticated `GET /api/ai/asr`) → GigaAM `v4_rnnt` streaming (160 ms
-  context, CPU — the GTX 1060 is unsupported by torch 2.14.1+cu130) → final
-  text → `POST /api/ai/parse` (LLM) → actions.
+- **ASR (stage 0016 pt.2, TEMPORARY): cloud GigaAM v3 via polza.ai,
+  non-streaming.** Voice path: app mic → PCM16 16 kHz mono accumulated
+  in memory → on stop assembled into a WAV (base64) →
+  `POST /api/ai/transcribe` (the backend sends the file to
+  `ASR_API_BASE_URL/audio/transcriptions`) → final text →
+  `POST /api/ai/parse` (LLM) → actions. There are NO live partials
+  anymore (the user bubble shows «Говорите…» + a blinking caret until the
+  final text arrives).
+- **ASR server (local, kept running but UNUSED by the app while the
+  temporary cloud path is active):** `http://10.93.0.89:8100` (WS
+  endpoint `/stream`, health `GET /health`). Source:
+  `/var/www/gigaam/asr_server.py` (note: the GigaAM checkout was renamed
+  from `/var/www/gigiaam` on 2026-12-14, stage 0010). The stage-0010
+  streaming path (app mic → PCM16 over WS → GigaAM `v4_rnnt` streaming →
+  final text) is restored by commenting the three `ASR_API_*` lines out
+  of `apps/next/.env.local` + re-adding the WebSocket code (in git
+  history).
 - **Demo login:** `demo@mentat.local` / `demo1234`
 - **DB:** `apps/next/data/mentat.db` (SQLite via `@libsql/client`)
 - **Server env:** `apps/next/.env.local`

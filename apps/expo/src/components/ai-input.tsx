@@ -43,8 +43,11 @@ export function AiInput() {
 
   const confirm = (actions: ParsedAction[]) => {
     if (!user) return;
-    applyActions(user.id, actions);
+    const result = applyActions(user.id, actions);
     qc.invalidateQueries();
+    // Stage 0016: out-of-range vitals are rejected, not written —
+    // surface the same validation toast the manual vital form shows.
+    if (result.errors.length > 0) notify(result.errors[0]);
     setPreview(null);
     setText("");
   };

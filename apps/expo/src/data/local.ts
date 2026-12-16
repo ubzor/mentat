@@ -340,6 +340,31 @@ export function deleteMed(userId: string, id: string): void {
 }
 
 /**
+ * Set the shared remaining supply of a med name (stage 0016 round 2:
+ * the "Пополнить" form on the Health tab + the voice/text `stock`
+ * actions). Same-name rows share ONE physical stock (see consumeStock)
+ * tracked on ONE row — the write lands on the row that already carries
+ * stock, or on the FIRST row of that name when none does (starting the
+ * tracking). Returns false when the name has no regimen rows.
+ */
+export function setMedStockByName(
+  userId: string,
+  name: string,
+  stockCount: number,
+): boolean {
+  const d = getDb();
+  const rows = d
+    .select()
+    .from(meds)
+    .where(and(eq(meds.userId, userId), eq(meds.name, name)))
+    .all();
+  if (rows.length === 0) return false;
+  const target = rows.find((r) => r.stockCount != null) ?? rows[0];
+  updateMed(userId, target.id, { stockCount });
+  return true;
+}
+
+/**
  * Consume `units` from the med's remaining stock after a "taken" dose
  * is logged (stage-0013 user-feedback round: the "in stock" section
  * shows how much is left). `stockCount` NULL = not tracked → no-op;

@@ -121,7 +121,7 @@ export function AiInput({ onSaved }: { onSaved: () => void }) {
             date: action.date,
           }),
         });
-      } else {
+      } else if (action.type === "food") {
         await apiFetch("/api/food", {
           method: "POST",
           body: JSON.stringify({
@@ -132,6 +132,12 @@ export function AiInput({ onSaved }: { onSaved: () => void }) {
             carbs: action.carbs,
           }),
         });
+      } else {
+        // Stage 0016: the parser can now emit `health` and `stock`
+        // actions, but the web has no Health tab / REST endpoint for
+        // them — report the failure instead of pretending the action
+        // was saved.
+        return false;
       }
       return true;
     } catch {
