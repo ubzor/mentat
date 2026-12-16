@@ -57,8 +57,10 @@ export default function HomeScreen() {
     placeMoney(
       moneyTag,
       currency,
+      // decimals only when cents are non-zero — integer totals show no
+      // ",00" tail (same rule as the Money tab)
       (Math.abs(moneyToday) / 100).toLocaleString(moneyTag, {
-        minimumFractionDigits: 2,
+        minimumFractionDigits: Math.abs(moneyToday) % 100 !== 0 ? 2 : 0,
         maximumFractionDigits: 2,
       }),
     );

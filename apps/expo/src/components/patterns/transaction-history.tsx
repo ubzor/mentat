@@ -24,13 +24,16 @@
  *  - the expanded card = date + category + note (when set) + **Edit**
  *    (the add sheet, prefilled) + **Delete** (two-tap confirm, Food
  *    convention).
- *  - a circular "+" button (bottom-right) opens the add sheet: name /
- *    amount / expense-income / category / note; date = today.
+ *  - a full-width "Add" button (in the page flow, between the stat cards
+ *    and the category card) opens the add sheet: name / amount /
+ *    expense-income / category / note; date = today.
  *
  * Fields the reference showed that have no data model behind them are
  * gone: the payment-instrument / "reference" detail lines, the pending /
  * refund badges, the fake everyday-card string, and the Split / Repeat /
- * Report actions. The header export button stays a "coming soon" stub.
+ * Report actions. The reference's title row (back / "Activity" / export —
+ * both were "coming soon" stubs) was removed at the user's request; the
+ * fixed header is now just the month stepper.
  *
  * gluestack-ui v5 components where they can express the reference
  * (Tabs with the sliding pill indicator, Input, Pressable/Button — see
@@ -80,7 +83,6 @@ import React, {
   useState,
 } from "react";
 import {
-  Alert,
   Dimensions,
   Keyboard,
   KeyboardAvoidingView,
@@ -91,12 +93,10 @@ import {
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import {
-  ArrowLeft,
   ArrowUpRight,
   Bus,
   ChevronLeft,
   ChevronRight,
-  Download,
   Plus,
   Receipt,
   Search,
@@ -170,10 +170,12 @@ function useFmt() {
       currency,
       /** bare symbol for the add-sheet amount field */
       currencySymbol: CURRENCY_SYMBOLS[currency],
-      /** "$4,676.00" (en) / "4 676,00 $" (ru) — currency-aware */
+      /** "$4,676" (en) / "4 676 $" (ru) — currency-aware; the decimal part
+          is shown only when the amount has non-zero cents (records are
+          integer in practice, so a bare ",00" carries no information) */
       money: (cents: number) => {
         const abs = (Math.abs(cents) / 100).toLocaleString(tag, {
-          minimumFractionDigits: 2,
+          minimumFractionDigits: Math.abs(cents) % 100 !== 0 ? 2 : 0,
           maximumFractionDigits: 2,
         });
         return placeMoney(tag, currency, abs);
@@ -219,11 +221,12 @@ function useFmt() {
   );
 }
 
-// The signed formatter above is fiddly — keep one implementation.
+// The signed formatter above is fiddly — keep one implementation. Same
+// integer-default rule: decimals only when cents are non-zero.
 function makeSigned(tag: string, currency: Currency) {
   return (cents: number) => {
     const num = (Math.abs(cents) / 100).toLocaleString(tag, {
-      minimumFractionDigits: 2,
+      minimumFractionDigits: Math.abs(cents) % 100 !== 0 ? 2 : 0,
       maximumFractionDigits: 2,
     });
     const money = placeMoney(tag, currency, num);
@@ -361,8 +364,6 @@ export type Data = {
 };
 
 export type Actions = {
-  onBack?: () => void;
-  onExport?: (month: MonthData) => void;
   onAdd?: (draft: MoneyDraft) => void;
   onUpdate?: (tx: Tx, draft: MoneyDraft) => void;
   onDelete?: (tx: Tx) => void;
@@ -562,18 +563,7 @@ export default function TransactionHistoryPattern({ data, on = {} }: Props) {
     setSheet(null);
   }, []);
 
-  const { onBack, onExport, onAdd, onUpdate, onDelete } = on;
-
-  // Stubbed reference actions (no-ops in the preview too): wired actions
-  // are called, otherwise the app's "coming soon" alert.
-  const onBackTap = () => {
-    if (onBack) onBack();
-    else Alert.alert(t("app_name"), t("coming_soon"));
-  };
-  const onExportTap = () => {
-    if (onExport) onExport(month);
-    else Alert.alert(t("app_name"), t("coming_soon"));
-  };
+  const { onAdd, onUpdate, onDelete } = on;
 
   // ── add / edit / delete (route-provided, local-first) ──
 
@@ -662,6 +652,7 @@ export default function TransactionHistoryPattern({ data, on = {} }: Props) {
         onTab={setTab}
         onCat={setCatSel}
         onQuery={setQuery}
+        onAdd={openAdd}
         empty={groups.length === 0}
       />,
     ];
@@ -690,6 +681,7 @@ export default function TransactionHistoryPattern({ data, on = {} }: Props) {
     pal,
     expandedId,
     signed,
+    openAdd,
     openEdit,
     handleDelete,
   ]);
@@ -703,38 +695,6 @@ export default function TransactionHistoryPattern({ data, on = {} }: Props) {
           paddingTop: insets.top,
         }}
       >
-        <View
-          className="flex-row items-center justify-between px-4"
-          style={{ height: 48 }}
-        >
-          <GButton
-            size="icon"
-            onPress={onBackTap}
-            accessibilityLabel={t("money_back")}
-            className="h-10 w-10 rounded-full"
-            style={{ backgroundColor: pal.card }}
-          >
-            <ArrowLeft size={21} color={pal.strong} />
-          </GButton>
-          <RNText
-            className="flex-1 text-center"
-            style={{ color: pal.strong, fontSize: 17, fontWeight: "600" }}
-          >
-            {t("money_activity")}
-          </RNText>
-          <GButton
-            size="icon"
-            onPress={onExportTap}
-            accessibilityLabel={t("money_export").replace(
-              "{month}",
-              fmt.monthLabel(month.id),
-            )}
-            className="h-10 w-10 rounded-full"
-            style={{ backgroundColor: pal.card }}
-          >
-            <Download size={18} color={pal.strong} />
-          </GButton>
-        </View>
         <View
           className="flex-row items-center justify-center"
           style={{ height: 48, gap: 28 }}
@@ -765,7 +725,6 @@ export default function TransactionHistoryPattern({ data, on = {} }: Props) {
             />
           </GButton>
         </View>
-        <View style={{ height: 1, backgroundColor: pal.hairline }} />
       </View>
 
       {/*
@@ -791,23 +750,6 @@ export default function TransactionHistoryPattern({ data, on = {} }: Props) {
           {children}
         </ScrollView>
       </KeyboardAvoidingView>
-
-      {/* add button (stage 0014) */}
-      <GButton
-        size="icon"
-        onPress={openAdd}
-        accessibilityLabel={t("money_add")}
-        className="absolute h-14 w-14 items-center justify-center rounded-full"
-        style={{
-          right: 20,
-          bottom: 24,
-          backgroundColor: pal.card,
-          borderWidth: 1,
-          borderColor: pal.hairline,
-        }}
-      >
-        <Plus size={24} color={pal.strong} strokeWidth={2.4} />
-      </GButton>
 
       <MoneySheet
         open={sheet != null}
@@ -837,6 +779,7 @@ function TopBlock({
   onTab,
   onCat,
   onQuery,
+  onAdd,
   empty,
 }: {
   month: MonthData;
@@ -847,6 +790,7 @@ function TopBlock({
   onTab: (t: Tab) => void;
   onCat: (c: Category | null) => void;
   onQuery: (q: string) => void;
+  onAdd: () => void;
   empty: boolean;
 }) {
   const { t } = useLocale();
@@ -877,6 +821,27 @@ function TopBlock({
           pal={pal}
           kind="out"
         />
+      </View>
+
+      {/* inline add button — in the page flow, before the category card */}
+      <View className="px-5" style={{ marginTop: 12 }}>
+        <GButton
+          onPress={onAdd}
+          accessibilityLabel={t("money_add")}
+          className="h-12 w-full rounded-[22px]"
+          style={{
+            backgroundColor: pal.card,
+            borderWidth: 1,
+            borderColor: pal.hairline,
+          }}
+        >
+          <Plus size={20} color={pal.strong} strokeWidth={2.4} />
+          <GButtonText
+            style={{ color: pal.strong, fontSize: 15.5, fontWeight: "700" }}
+          >
+            {t("add")}
+          </GButtonText>
+        </GButton>
       </View>
 
       {/* category card — the five chips share ONE row (flex: 1 each, user
@@ -1112,7 +1077,9 @@ function StatCard({
           marginTop: 10,
         }}
       >
-        {fmt.money(Math.round(animated))}
+        {/* snapped to whole dollars so the count-up never flashes a
+            decimal tail (amounts are integer-only in practice) */}
+        {fmt.money(Math.round(animated / 100) * 100)}
       </RNText>
       {/* the delta is hidden when the previous month has no data of this
           kind (nothing to compare) — stage 0014 */}
@@ -1719,7 +1686,7 @@ function MoneySheet({
                 </RNText>
               </GInputSlot>
               <GInputField
-                placeholder="0.00"
+                placeholder="0"
                 placeholderTextColor={pal.faint}
                 keyboardType="decimal-pad"
                 style={{ color: pal.strong }}
