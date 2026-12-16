@@ -348,6 +348,13 @@ export type Actions = {
    * the server"), and the retry-warning otherwise.
    */
   onSync?: () => Promise<boolean>;
+  /**
+   * Open the Health charts page (stage 0017) — the ChartLine button in
+   * the day header. The tab pushes `/health/charts`, a screen of the
+   * Health tab's own nested Stack (the bottom tab bar stays attached);
+   * without the action the button stays the stage-0013 stub (no-op).
+   */
+  onOpenCharts?: () => void;
 };
 
 type Props = { data?: Data; on?: Actions };
@@ -2723,10 +2730,11 @@ export default function HealthLogPattern({
               </RNText>
               <View className="flex-1" />
               {/* stage-0013 round 6 (round 7: gear → pencil): the header
-                  is TWO icon-only buttons — the "график" stub (no action
-                  yet, the chart screen comes later) and the page
-                  edit-mode toggle as an EDIT (pencil) icon without text
-                  (the "Редактировать"/"Готово" pill was dropped). Active
+                  is TWO icon-only buttons — the "график" button (stage
+                  0017: opens the Health charts page via
+                  `onOpenCharts`) and the page edit-mode toggle as an
+                  EDIT (pencil) icon without text (the
+                  "Редактировать"/"Готово" pill was dropped). Active
                   state keeps the chip/emeraldTint visual language so the
                   mode is visible at a glance. */}
               <View
@@ -2734,7 +2742,7 @@ export default function HealthLogPattern({
                 style={{ gap: 8, marginTop: 1 }}
               >
                 <GPressable
-                  onPress={() => undefined} // stub — nothing happens yet
+                  onPress={() => on.onOpenCharts?.()} // stage 0017
                   accessibilityLabel={t("health_chart")}
                   className="items-center justify-center rounded-full"
                   style={{

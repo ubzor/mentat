@@ -5,6 +5,7 @@ import {
   type BottomTabBarProps,
 } from "expo-router/tabs";
 import { useContext, useEffect } from "react";
+import { router, useSegments } from "expo-router";
 import {
   Pressable,
   Text as RNText,
@@ -121,6 +122,26 @@ function MentatTabBar({ state, descriptors, navigateToTab, insets }: BottomTabBa
   const onHeightChange = useContext(BottomTabBarHeightCallbackContext);
   const dark = useAppScheme() === "dark";
   const voiceStatus = useVoice((s) => s.status);
+  const segments = useSegments();
+
+  // Stage 0017 revision (user feedback): the Health tab is a nested
+  // Stack that can hold the charts page (`/(tabs)/health/charts`)
+  // above its index. React Navigation's tab re-tap on an already
+  // focused tab is a no-op, so when the user taps «Здоровье» while the
+  // charts page is open we explicitly dismiss the charts screen back
+  // to the tab's main page (the index).
+  const onHealthCharts =
+    segments.length >= 2 &&
+    segments[segments.length - 2] === "health" &&
+    segments[segments.length - 1] === "charts";
+
+  const onTabPress = (routeName: string, routeKey: string, isFocused: boolean) => {
+    if (isFocused && routeName === "health" && onHealthCharts) {
+      router.dismissTo("/health");
+      return;
+    }
+    navigateToTab(routeKey);
+  };
 
   const bg = dark ? "#171717" : "#FFFFFF";
   const border = dark ? "#2E2E2E" : "#E5E5E5";
@@ -155,7 +176,7 @@ function MentatTabBar({ state, descriptors, navigateToTab, insets }: BottomTabBa
           <Pressable
             key={route.key}
             accessibilityState={{ selected: isFocused }}
-            onPress={() => navigateToTab(route.key)}
+            onPress={() => onTabPress(route.name, route.key, isFocused)}
             className="flex-1 items-center py-1"
           >
             {icon ? icon({ focused: isFocused, color, size: 22 }) : null}

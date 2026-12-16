@@ -443,6 +443,28 @@ export const translations: Record<Locale, Dict> = {
     health_done: "Готово",
     // stage 0013 round 6: the header "график" stub button (icon only)
     health_chart: "График",
+    // stage 0017: the Health charts page (revision: header back button
+    // replaces the reference's logo chip, eyebrow/badge/bell removed)
+    charts_period_7d: "7 дней",
+    charts_period_30d: "30 дней",
+    charts_period_90d: "90 дней",
+    charts_weight_s: "Вес",
+    charts_systolic_s: "Сист.",
+    charts_diastolic_s: "Диаст.",
+    charts_pulse_s: "Пульс",
+    charts_back: "Назад",
+    charts_title: "Сводка здоровья",
+    charts_no_data: "Нет данных за этот период",
+    charts_select_metric: "Выберите параметр",
+    // the bottom demo section (the reference's content, not data-bound)
+    charts_top_products: "Топ товаров",
+    charts_see_all: "Все",
+    charts_see_all_a11y: "Все товары",
+    charts_sold: "продано",
+    charts_cat_shoes: "Обувь",
+    charts_cat_bags: "Сумки",
+    charts_cat_apparel: "Одежда",
+    charts_cat_accessories: "Аксессуары",
     med_slot_mark: "Отметить приём этого времени как принятый",
     // stage 0013 (user-feedback round): the med group's header row
     health_med_intake: "Приём препаратов",
@@ -897,6 +919,28 @@ export const translations: Record<Locale, Dict> = {
     health_done: "Done",
     // stage 0013 round 6: the header "chart" stub button (icon only)
     health_chart: "Chart",
+    // stage 0017: the Health charts page (revision: header back button
+    // replaces the reference's logo chip, eyebrow/badge/bell removed)
+    charts_period_7d: "7 days",
+    charts_period_30d: "30 days",
+    charts_period_90d: "90 days",
+    charts_weight_s: "Weight",
+    charts_systolic_s: "Sys.",
+    charts_diastolic_s: "Dia.",
+    charts_pulse_s: "Pulse",
+    charts_back: "Back",
+    charts_title: "Health summary",
+    charts_no_data: "No data for this period",
+    charts_select_metric: "Select a metric",
+    // the bottom demo section (the reference's content, not data-bound)
+    charts_top_products: "Top products",
+    charts_see_all: "See all",
+    charts_see_all_a11y: "See all products",
+    charts_sold: "sold",
+    charts_cat_shoes: "Shoes",
+    charts_cat_bags: "Bags",
+    charts_cat_apparel: "Apparel",
+    charts_cat_accessories: "Accessories",
     med_slot_mark: "Mark this time window's doses as taken",
     // stage 0013 (user-feedback round): the med group's header row
     health_med_intake: "Medication intake",

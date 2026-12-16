@@ -1,4 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { router } from "expo-router";
 import { useMemo } from "react";
 import {
   consumeStock,
@@ -129,6 +130,12 @@ export default function HealthScreen() {
     // shows the top success notification only when the server
     // acknowledged (push of the outbox + pull succeeded).
     onSync: () => syncNow(),
+
+    // Stage 0017 (+revision): the header's ChartLine button pushes the
+    // Health charts page INSIDE the Health tab's nested Stack — the
+    // bottom tab bar stays attached, and tapping the «Здоровье» tab
+    // item (or Android back) returns to this main page.
+    onOpenCharts: () => router.push("/health/charts"),
   };
 
   return <HealthLogPattern data={data} on={on} />;
