@@ -237,6 +237,11 @@ export function hm(d: Date): string {
   return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
 }
 
+/** Local midnight (00:00) of `d`'s calendar day (stage 0018 anchor clamp). */
+function localMidnight(d: Date): Date {
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate());
+}
+
 /**
  * The real 7-day window: the six previous days + today (last).
  * All days start empty — the caller fills entries.
@@ -467,9 +472,20 @@ type Props = { data?: Data; on?: Actions };
  * Maps local `food_entries` rows into the screen data: grouped by local
  * day across the 7-day window (older rows fall outside and are not shown),
  * times as local "HH:MM", catalogue matched by title.
+ *
+ * `now` is the window anchor (the route passes the stage-0012
+ * `useToday()` local-midnight value). Stage 0018 clamps it so it can
+ * never be OLDER than the real local day — if both of the hook's flip
+ * paths are lost overnight (Android froze the process, the foreground
+ * event never fired), a stale anchor would pin the window to yesterday
+ * forever. The clamp self-heals on any re-render and equals the value
+ * the hook converges to.
  */
 export function rowsToData(rows: FoodEntry[], now: Date = new Date()): Data {
-  const days = buildWeek(now);
+  // stage 0018: the window anchor can never be older than the real local day
+  const fresh = localMidnight(new Date());
+  const anchor = fresh.getTime() > now.getTime() ? fresh : now;
+  const days = buildWeek(anchor);
   const byIso = new Map(days.map((d) => [d.iso, d]));
   for (const r of rows) {
     const d = new Date(r.eatenAt);
@@ -515,6 +531,21 @@ export default function NutritionLogPattern({
     setDays(data.days);
   }
   const [selected, setSelected] = useState(data.todayIndex);
+  // Stage 0018: same day-flip fix as the Health tab — `selected` is an
+  // index into the sliding 7-day window, so when the window slides at
+  // midnight the same index silently points at an OLDER calendar day
+  // (the page shows yesterday's list instead of today's). The window's
+  // last-day iso changes ONLY on the rollover → snap the selection to
+  // the new "today". A same-day query refetch keeps the iso, so sync
+  // cycles never move the user's selection.
+  const windowTodayIso = data.days[data.todayIndex].iso;
+  const prevWindowTodayIso = React.useRef(windowTodayIso);
+  React.useEffect(() => {
+    if (prevWindowTodayIso.current !== windowTodayIso) {
+      prevWindowTodayIso.current = windowTodayIso;
+      setSelected(data.todayIndex);
+    }
+  }, [windowTodayIso, data.todayIndex]);
   // stage 6 (pt 12/13): the row currently expanded for inline editing (no
   // popup block — the form renders inside the row, with its own Delete
   // button). Only one row is expanded at a time.

@@ -420,6 +420,11 @@ export function hm(d: Date): string {
   return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
 }
 
+/** Local midnight (00:00) of `d`'s calendar day (stage 0018 anchor clamp). */
+function localMidnight(d: Date): Date {
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate());
+}
+
 /** The real 7-day window: the six previous days + today (last). */
 export function buildHealthWeek(now: Date = new Date()): HealthDay[] {
   const days: HealthDay[] = [];
@@ -507,13 +512,26 @@ function medRowToDef(r: Med): MedDef {
  * local 06:00"), so it is evaluated from `new Date()`, NOT from the
  * anchor — the anchor is midnight by definition and its hours read 0
  * all day.
+ *
+ * Stage 0018 (hardening): the anchor is clamped so it can never be
+ * OLDER than the real local day. `useToday()` flips on two paths
+ * (midnight timer + the `AppState → active` re-check) — if BOTH were
+ * lost (Android freezes the process overnight and the foreground event
+ * never fires), a stale anchor would pin the window to yesterday
+ * FOREVER and the "Сегодня" page would refuse every entry. The clamp
+ * self-heals on any re-render; it equals the value the hook converges
+ * to, so it cannot create an inconsistency.
  */
 export function rowsToData(
   rows: HealthEntry[],
   medRows: Med[],
   now: Date = new Date(),
 ): Data {
-  const days = buildHealthWeek(now);
+  // stage 0018: the window anchor can never be older than the real
+  // local day (see the function doc)
+  const fresh = localMidnight(new Date());
+  const anchor = fresh.getTime() > now.getTime() ? fresh : now;
+  const days = buildHealthWeek(anchor);
   const byIso = new Map(days.map((d) => [d.iso, d]));
   for (const r of rows) {
     const day = byIso.get(r.date);
@@ -2466,6 +2484,27 @@ export default function HealthLogPattern({
   // (the "Add medication" rows + tap-a-med-to-edit) is hidden until the
   // user asks for it; it is screen-local and not persisted
   const [editMode, setEditMode] = useState(false);
+
+  // Stage 0018: `selected` is an INDEX into the sliding 7-day window,
+  // so when the window slides at midnight (stage 0012) the same index
+  // silently points at an OLDER calendar day — the page lands on a
+  // read-only past day ("entries inactive, like yesterday's") while
+  // the strip already shows the new today. The window's last-day iso
+  // changes ONLY on that rollover, so it is the flip detector: snap
+  // the selection to the new "today" (a new morning opens on today's
+  // ACTIVE forms; the viewed day stays one tap away in the strip).
+  // A same-day query refetch keeps the iso → sync cycles never move
+  // the user's selection.
+  const windowTodayIso = days[todayIndex].iso;
+  const prevWindowTodayIso = React.useRef(windowTodayIso);
+  React.useEffect(() => {
+    if (prevWindowTodayIso.current !== windowTodayIso) {
+      prevWindowTodayIso.current = windowTodayIso;
+      setSelected(todayIndex);
+      // don't carry an open med-edit form into the new day
+      setExpandedId(null);
+    }
+  }, [windowTodayIso, todayIndex]);
 
   const dayIndex = Math.min(selected, days.length - 1);
   const day = days[dayIndex];
