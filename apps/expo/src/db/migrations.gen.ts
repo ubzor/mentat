@@ -23,5 +23,9 @@ export const migrations = [
   {
     "id": "0005_omniscient_toad",
     "sql": "ALTER TABLE `money_entries` ADD `category` text DEFAULT 'other' NOT NULL;--> statement-breakpoint\nALTER TABLE `money_entries` ADD `note` text;"
+  },
+  {
+    "id": "0006_married_squirrel_girl",
+    "sql": "CREATE TABLE `foods` (\n\t`id` text PRIMARY KEY NOT NULL,\n\t`user_id` text NOT NULL,\n\t`name` text NOT NULL,\n\t`kcal_per_100g` integer NOT NULL,\n\t`protein_per_100g` real DEFAULT 0 NOT NULL,\n\t`fat_per_100g` real DEFAULT 0 NOT NULL,\n\t`carbs_per_100g` real DEFAULT 0 NOT NULL,\n\t`created_at` text DEFAULT (datetime('now')) NOT NULL,\n\t`updated_at` text DEFAULT (datetime('now')) NOT NULL,\n\tFOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE cascade\n);\n--> statement-breakpoint\nCREATE INDEX `foods_user_id_idx` ON `foods` (`user_id`);--> statement-breakpoint\nCREATE INDEX `foods_user_name_idx` ON `foods` (`user_id`,`name`);"
   }
 ] as const;

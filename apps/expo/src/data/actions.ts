@@ -5,6 +5,7 @@ import {
   createTask,
   listMeds,
   logVital,
+  seedFoodRef,
   setMedStockByName,
 } from "@/data/local";
 
@@ -178,6 +179,21 @@ export function applyActions(
           carbs: action.carbs,
           grams: action.grams,
         });
+        // Stage 0021: a NOT-yet-known food (no `knownFood` — its values
+        // are an AI estimate) seeds the user's foods library from that
+        // estimate, so the next occurrence is deterministic + editable
+        // in the "Мои продукты" screen. Insert-if-absent: an existing
+        // row (user-corrected or not) is never overwritten here. Needs
+        // a gram amount to derive the per-100 g values.
+        if (!action.knownFood && action.grams && action.grams > 0) {
+          const k = 100 / action.grams;
+          seedFoodRef(userId, action.title, {
+            kcalPer100g: Math.round(action.kcal * k),
+            proteinPer100g: +((action.protein ?? 0) * k).toFixed(1),
+            fatPer100g: +((action.fat ?? 0) * k).toFixed(1),
+            carbsPer100g: +((action.carbs ?? 0) * k).toFixed(1),
+          });
+        }
         written++;
       }
     } catch {

@@ -1,9 +1,16 @@
 import { and, eq, inArray } from "drizzle-orm";
 import { z } from "zod";
-import { foodEntries, healthEntries, meds, moneyEntries, tasks } from "@mentat/db";
+import {
+  foodEntries,
+  foods,
+  healthEntries,
+  meds,
+  moneyEntries,
+  tasks,
+} from "@mentat/db";
 import { getAuthedUser } from "@/lib/auth";
 import { db } from "@/lib/db";
-import type { FoodEntry, HealthEntry, Med, MoneyEntry, Task } from "@mentat/db";
+import type { Food, FoodEntry, HealthEntry, Med, MoneyEntry, Task } from "@mentat/db";
 
 export const runtime = "nodejs";
 
@@ -49,6 +56,19 @@ const foodRow = z.object({
   updatedAt: z.string(),
 });
 
+/** Stage 0021 — foods-library row (per-100 g reference values). */
+const foodRefRow = z.object({
+  id: z.string(),
+  userId: z.string(),
+  name: z.string(),
+  kcalPer100g: z.number().int(),
+  proteinPer100g: z.number(),
+  fatPer100g: z.number(),
+  carbsPer100g: z.number(),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+});
+
 const medRow = z.object({
   id: z.string(),
   userId: z.string(),
@@ -88,19 +108,23 @@ const Body = z.object({
       tasks: z.array(taskRow).default([]),
       money: z.array(moneyRow).default([]),
       food: z.array(foodRow).default([]),
+      // stage-0021: foods-library rows (defaults keep payloads from
+      // pre-0021 clients — which lack the key — valid)
+      foods: z.array(foodRefRow).default([]),
       meds: z.array(medRow).default([]),
       health: z.array(healthRow).default([]),
     })
-    .default({ tasks: [], money: [], food: [], meds: [], health: [] }),
+    .default({ tasks: [], money: [], food: [], foods: [], meds: [], health: [] }),
   deletes: z
     .object({
       tasks: z.array(z.string()).default([]),
       money: z.array(z.string()).default([]),
       food: z.array(z.string()).default([]),
+      foods: z.array(z.string()).default([]),
       meds: z.array(z.string()).default([]),
       health: z.array(z.string()).default([]),
     })
-    .default({ tasks: [], money: [], food: [], meds: [], health: [] }),
+    .default({ tasks: [], money: [], food: [], foods: [], meds: [], health: [] }),
 });
 
 /**
@@ -122,7 +146,15 @@ export async function PUT(req: Request) {
   const { upserts, deletes } = parsed.data;
 
   const d = await db();
-  const applied = { tasks: 0, money: 0, food: 0, meds: 0, health: 0, deleted: 0 };
+  const applied = {
+    tasks: 0,
+    money: 0,
+    food: 0,
+    foods: 0,
+    meds: 0,
+    health: 0,
+    deleted: 0,
+  };
 
   for (const row of upserts.tasks) {
     if (row.userId !== user.id) continue;
@@ -169,6 +201,17 @@ export async function PUT(req: Request) {
         .run();
     }
     applied.food++;
+  }
+  // Stage 0021 — foods-library rows (same LWW-by-updatedAt semantics).
+  for (const row of upserts.foods) {
+    if (row.userId !== user.id) continue;
+    const existing = await d.select().from(foods).where(eq(foods.id, row.id)).get();
+    if (!existing) {
+      await d.insert(foods).values(row as Food).run();
+    } else if (existing.updatedAt <= row.updatedAt) {
+      await d.update(foods).set(row as Food).where(eq(foods.id, row.id)).run();
+    }
+    applied.foods++;
   }
   for (const row of upserts.meds) {
     if (row.userId !== user.id) continue;
@@ -225,6 +268,14 @@ export async function PUT(req: Request) {
     const res = await d
       .delete(foodEntries)
       .where(and(inArray(foodEntries.id, deletes.food), eq(foodEntries.userId, user.id)))
+      .returning()
+      .all();
+    applied.deleted += res.length;
+  }
+  if (deletes.foods.length) {
+    const res = await d
+      .delete(foods)
+      .where(and(inArray(foods.id, deletes.foods), eq(foods.userId, user.id)))
       .returning()
       .all();
     applied.deleted += res.length;

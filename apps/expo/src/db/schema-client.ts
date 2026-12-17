@@ -15,6 +15,7 @@ export const {
   tasks,
   moneyEntries,
   foodEntries,
+  foods,
   meds,
   healthEntries,
 } = core;

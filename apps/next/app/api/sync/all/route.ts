@@ -1,5 +1,5 @@
 import { eq } from "drizzle-orm";
-import { foodEntries, healthEntries, meds, moneyEntries, tasks } from "@mentat/db";
+import { foodEntries, foods, healthEntries, meds, moneyEntries, tasks } from "@mentat/db";
 import { getAuthedUser } from "@/lib/auth";
 import { db } from "@/lib/db";
 
@@ -27,6 +27,8 @@ export async function GET(req: Request) {
       .from(foodEntries)
       .where(eq(foodEntries.userId, user.id))
       .all(),
+    // Stage 0021 — the user's foods library (per-100 g reference values).
+    foods: await d.select().from(foods).where(eq(foods.userId, user.id)).all(),
     meds: await d.select().from(meds).where(eq(meds.userId, user.id)).all(),
     health: await d
       .select()

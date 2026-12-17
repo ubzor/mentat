@@ -43,6 +43,7 @@ import {
   GInput,
   GInputField,
   GInputSlot,
+  GPressable,
   GProgress,
   GProgressFilledTrack,
   GToast,
@@ -75,6 +76,7 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import {
   Apple,
+  BookOpen,
   Coffee,
   Cookie,
   Fish,
@@ -464,6 +466,13 @@ export type Actions = {
   onUpdate?: (entry: FoodLogEntry, patch: FoodUpdatePatch) => Promise<void>;
   /** Delete by entry id (sync). */
   onDelete?: (entry: FoodLogEntry) => void;
+  /**
+   * Stage 0021: the top-right header button (a book icon) opens the
+   * user's foods-library page ("Мои продукты") — the per-100 g reference
+   * values behind the AI estimates, editable in place. Absent → the
+   * button is not rendered (sample mode keeps its pre-0021 header).
+   */
+  onOpenFoods?: () => void;
 };
 
 type Props = { data?: Data; on?: Actions };
@@ -999,23 +1008,45 @@ export default function NutritionLogPattern({
           // is focused (and let RN scroll a focused field above the keyboard).
           keyboardShouldPersistTaps="handled"
         >
-          {/* header (stage 6: no profile circle) */}
-          <View className="flex-1" style={{ marginTop: 4 }}>
-            <RNText
-              style={{ color: pal.muted, fontSize: 13, fontWeight: "500" }}
-            >
-              {fmt.longDate(day.date)}
-            </RNText>
-            <RNText
-              style={{
-                color: pal.strong,
-                fontSize: 29,
-                fontWeight: "800",
-                marginTop: 2,
-              }}
-            >
-              {isToday ? t("today") : fmt.weekday(day.date)}
-            </RNText>
+          {/* header (stage 6: no profile circle; stage 0021: the
+              top-right book button opens the foods-library page) */}
+          <View className="flex-row items-end" style={{ marginTop: 4 }}>
+            <View className="flex-1">
+              <RNText
+                style={{ color: pal.muted, fontSize: 13, fontWeight: "500" }}
+              >
+                {fmt.longDate(day.date)}
+              </RNText>
+              <RNText
+                style={{
+                  color: pal.strong,
+                  fontSize: 29,
+                  fontWeight: "800",
+                  marginTop: 2,
+                }}
+              >
+                {isToday ? t("today") : fmt.weekday(day.date)}
+              </RNText>
+            </View>
+            {on.onOpenFoods ? (
+              // The Health tab's header-button idiom (stage 0017): a
+              // 32 dp rounded chip with a 16 dp lucide icon.
+              <GPressable
+                onPress={() => on.onOpenFoods?.()}
+                accessibilityLabel={t("foods_title")}
+                className="items-center justify-center rounded-full"
+                style={{
+                  width: 32,
+                  height: 32,
+                  backgroundColor: pal.nested,
+                  borderWidth: 1,
+                  borderColor: pal.hairline,
+                  marginBottom: 5,
+                }}
+              >
+                <BookOpen size={16} color={pal.muted} strokeWidth={2.2} />
+              </GPressable>
+            ) : null}
           </View>
   
           <WeekStrip

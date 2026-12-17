@@ -3,6 +3,7 @@ import { newId } from "@mentat/db";
 import { getDb } from "@/db";
 import {
   foodEntries,
+  foods,
   healthEntries,
   meds,
   moneyEntries,
@@ -10,6 +11,7 @@ import {
   tasks,
 } from "@/db/schema-client";
 import type {
+  Food,
   FoodEntry,
   HealthEntry,
   Med,
@@ -24,7 +26,13 @@ import type {
  * Note: the expo-sqlite drizzle driver is synchronous.
  */
 
-export type TableName = "tasks" | "money" | "food" | "meds" | "health";
+export type TableName =
+  | "tasks"
+  | "money"
+  | "food"
+  | "foods"
+  | "meds"
+  | "health";
 
 function queueOp(
   table: TableName,
@@ -257,6 +265,167 @@ export function deleteFood(userId: string, id: string): void {
     .where(and(eq(foodEntries.id, id), eq(foodEntries.userId, userId)))
     .run();
   queueOp("food", "delete", id);
+}
+
+// ── Foods library (stage 0021) ─────────────────────────────────────────────
+//
+// The user's reference values: name → kcal + macros per 100 g. Two write
+// paths: (1) `seedFoodRef` — auto-seed from the FIRST AI estimate of a
+// not-yet-known food (insert-if-absent: an existing row is NEVER
+// overwritten, so a user-corrected value survives future estimates);
+// (2) the "Мои продукты" screen — `saveFoodRef` (create or overwrite)
+// and `deleteFoodRef` (user intent, full control).
+
+/** Case- and word-order-insensitive name key (client-side match key). */
+export function foodNameKey(name: string): string {
+  return name
+    .trim()
+    .toLowerCase()
+    .split(/\s+/)
+    .filter(Boolean)
+    .sort()
+    .join(" ");
+}
+
+export function listFoods(userId: string): Food[] {
+  const d = getDb();
+  return d
+    .select()
+    .from(foods)
+    .where(eq(foods.userId, userId))
+    .orderBy(asc(foods.name))
+    .all();
+}
+
+/**
+ * Find the user's library row by name (case- and word-order-insensitive).
+ * Returns null when absent.
+ */
+export function findFoodRefByName(userId: string, name: string): Food | null {
+  const key = foodNameKey(name);
+  if (!key) return null;
+  const rows = listFoods(userId);
+  return rows.find((f) => foodNameKey(f.name) === key) ?? null;
+}
+
+/**
+ * Insert-if-absent seed from a first AI estimate (stage 0021): when a
+ * food NOT in the library is logged, its estimate becomes the library
+ * row so the next occurrence is deterministic + editable in the "Мои
+ * продукты" screen. An existing row (even an AI-derived one) is left
+ * untouched — the user's corrected value wins over a fresh estimate.
+ */
+export function seedFoodRef(
+  userId: string,
+  name: string,
+  values: {
+    kcalPer100g: number;
+    proteinPer100g: number;
+    fatPer100g: number;
+    carbsPer100g: number;
+  },
+): Food | null {
+  if (findFoodRefByName(userId, name)) return null;
+  return upsertFoodRef(userId, null, name, values);
+}
+
+/**
+ * Create-or-update a library row from the "Мои продукты" screen
+ * (user intent — values OVERWRITE the stored ones). `existingId` — the
+ * row being edited (null = brand-new food). When the (possibly renamed)
+ * name collides with ANOTHER row, the collision target's id is kept
+ * (its values overwritten) and the original row is deleted, so the
+ * library never carries two spellings of one food.
+ */
+export function saveFoodRef(
+  userId: string,
+  existingId: string | null,
+  name: string,
+  values: {
+    kcalPer100g: number;
+    proteinPer100g: number;
+    fatPer100g: number;
+    carbsPer100g: number;
+  },
+): Food | null {
+  return upsertFoodRef(userId, existingId, name, values);
+}
+
+/**
+ * Core upsert: resolves the target row (by existingId, then by name
+ * collision) and writes the values with a fresh updatedAt + outbox op.
+ */
+function upsertFoodRef(
+  userId: string,
+  existingId: string | null,
+  name: string,
+  values: {
+    kcalPer100g: number;
+    proteinPer100g: number;
+    fatPer100g: number;
+    carbsPer100g: number;
+  },
+): Food | null {
+  const d = getDb();
+  const now = nowIso();
+  const cleanName = name.trim();
+  if (!cleanName) return null;
+
+  let target: Food | undefined = existingId
+    ? d.select().from(foods).where(eq(foods.id, existingId)).get()
+    : undefined;
+  const collision = findFoodRefByName(userId, cleanName);
+  if (target && collision && collision.id !== target.id) {
+    // Rename onto an existing row: keep the collision's id, drop the
+    // original row.
+    deleteFoodRef(userId, target.id);
+    target = collision;
+  } else if (!target && collision) {
+    target = collision;
+  }
+
+  if (target) {
+    const rows = d
+      .update(foods)
+      .set({
+        name: cleanName,
+        kcalPer100g: values.kcalPer100g,
+        proteinPer100g: values.proteinPer100g,
+        fatPer100g: values.fatPer100g,
+        carbsPer100g: values.carbsPer100g,
+        updatedAt: now,
+      })
+      .where(eq(foods.id, target.id))
+      .returning()
+      .all();
+    if (rows.length === 0) return null;
+    queueOp("foods", "upsert", rows[0].id, rows[0]);
+    return rows[0];
+  }
+
+  const id = newId();
+  const row: Food = {
+    id,
+    userId,
+    name: cleanName,
+    kcalPer100g: values.kcalPer100g,
+    proteinPer100g: values.proteinPer100g,
+    fatPer100g: values.fatPer100g,
+    carbsPer100g: values.carbsPer100g,
+    createdAt: now,
+    updatedAt: now,
+  };
+  d.insert(foods).values(row).run();
+  queueOp("foods", "upsert", id, row);
+  return row;
+}
+
+export function deleteFoodRef(userId: string, id: string): void {
+  const d = getDb();
+  d.delete(foods)
+    .where(and(eq(foods.id, id), eq(foods.userId, userId)))
+    .run();
+  queueOp("foods", "delete", id);
 }
 
 // ── Meds (regimen, stage 0011) ───────────────────────────────────────────

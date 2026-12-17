@@ -4,6 +4,7 @@ import { api, type SyncPayload } from "@/api/client";
 import { getDb } from "@/db";
 import {
   foodEntries,
+  foods,
   healthEntries,
   meds,
   moneyEntries,
@@ -50,8 +51,8 @@ export async function syncNow(): Promise<boolean> {
     const ops = d.select().from(outbox).all();
     if (ops.length > 0) {
       const payload: SyncPayload = {
-        upserts: { tasks: [], money: [], food: [], meds: [], health: [] },
-        deletes: { tasks: [], money: [], food: [], meds: [], health: [] },
+        upserts: { tasks: [], money: [], food: [], foods: [], meds: [], health: [] },
+        deletes: { tasks: [], money: [], food: [], foods: [], meds: [], health: [] },
       };
       for (const op of ops) {
         if (op.op === "upsert" && op.payload) {
@@ -59,6 +60,7 @@ export async function syncNow(): Promise<boolean> {
           if (op.table === "tasks") payload.upserts.tasks.push(row);
           else if (op.table === "money") payload.upserts.money.push(row);
           else if (op.table === "food") payload.upserts.food.push(row);
+          else if (op.table === "foods") payload.upserts.foods.push(row);
           else if (op.table === "meds") payload.upserts.meds.push(row);
           else payload.upserts.health.push(row);
         } else if (op.op === "delete" && op.rowId) {
@@ -67,6 +69,7 @@ export async function syncNow(): Promise<boolean> {
             payload.deletes.money.push(op.rowId);
           else if (op.table === "food")
             payload.deletes.food.push(op.rowId);
+          else if (op.table === "foods") payload.deletes.foods.push(op.rowId);
           else if (op.table === "meds") payload.deletes.meds.push(op.rowId);
           else payload.deletes.health.push(op.rowId);
         }
@@ -103,11 +106,17 @@ export async function syncNow(): Promise<boolean> {
       tx.delete(tasks).where(eq(tasks.userId, user.id)).run();
       tx.delete(moneyEntries).where(eq(moneyEntries.userId, user.id)).run();
       tx.delete(foodEntries).where(eq(foodEntries.userId, user.id)).run();
+      // Stage 0021 — the foods library replaces like every other table
+      // (a locally-seeded row that has not been pushed yet would lack in
+      // the server state — but the stage-0019 fresh-ops check above
+      // already skips the whole replace in that case).
+      tx.delete(foods).where(eq(foods.userId, user.id)).run();
       tx.delete(meds).where(eq(meds.userId, user.id)).run();
       tx.delete(healthEntries).where(eq(healthEntries.userId, user.id)).run();
       for (const row of data.tasks) tx.insert(tasks).values(row).run();
       for (const row of data.money) tx.insert(moneyEntries).values(row).run();
       for (const row of data.food) tx.insert(foodEntries).values(row).run();
+      for (const row of data.foods ?? []) tx.insert(foods).values(row).run();
       for (const row of data.meds) tx.insert(meds).values(row).run();
       for (const row of data.health) tx.insert(healthEntries).values(row).run();
     });

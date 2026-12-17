@@ -1,6 +1,7 @@
 import { SERVER_URL } from "@/config";
 import type { ParsedAction } from "@mentat/ai";
 import type {
+  Food,
   FoodEntry,
   HealthEntry,
   Med,
@@ -25,6 +26,8 @@ export interface SyncData {
   tasks: Task[];
   money: MoneyEntry[];
   food: FoodEntry[];
+  /** Stage 0021 — the user's foods library (per-100 g reference values). */
+  foods: Food[];
   meds: Med[];
   health: HealthEntry[];
 }
@@ -34,6 +37,7 @@ export interface SyncPayload {
     tasks: Task[];
     money: MoneyEntry[];
     food: FoodEntry[];
+    foods: Food[];
     meds: Med[];
     health: HealthEntry[];
   };
@@ -41,6 +45,7 @@ export interface SyncPayload {
     tasks: string[];
     money: string[];
     food: string[];
+    foods: string[];
     meds: string[];
     health: string[];
   };

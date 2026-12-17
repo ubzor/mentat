@@ -159,6 +159,20 @@ export const translations: Record<Locale, Dict> = {
     food_ai_estimating: "Рассчитываем…",
     food_ai_failed: "Не удалось рассчитать значения — проверьте сеть",
     food_empty_hint: "Записывай еду, как только поешь — калории посчитаются сами.",
+    // foods library (stage 0021)
+    foods_title: "Мои продукты",
+    foods_subtitle:
+      "Калорийность и макросы на 100 г — по этим значениям приложение считает еду",
+    foods_add: "Добавить продукт",
+    foods_empty: "Пока пусто",
+    foods_empty_hint:
+      "Продукты появляются сами, когда вы записываете еду, — или добавьте вручную.",
+    foods_kcal_label: "Ккал на 100 г",
+    foods_macros_label: "Белки / жиры / углеводы, г на 100 г",
+    foods_name_ph: "Название продукта",
+    foods_kcal_ph: "ккал",
+    foods_saved: "Продукт сохранён",
+    foods_deleted: "Продукт удалён",
     // transaction history (gluestack pattern, stage 5; real data, stage 14)
     money_activity: "Активность",
     money_back: "Назад",
@@ -640,6 +654,20 @@ export const translations: Record<Locale, Dict> = {
     food_ai_estimating: "Estimating…",
     food_ai_failed: "Could not estimate the values — check your connection",
     food_empty_hint: "Log food as you eat it — the calories count themselves.",
+    // foods library (stage 0021)
+    foods_title: "My foods",
+    foods_subtitle:
+      "kcal and macros per 100 g — the reference values behind the estimates",
+    foods_add: "Add food",
+    foods_empty: "Nothing here yet",
+    foods_empty_hint:
+      "Foods appear automatically when you log meals — or add one by hand.",
+    foods_kcal_label: "kcal per 100 g",
+    foods_macros_label: "Protein / fat / carbs, g per 100 g",
+    foods_name_ph: "Food name",
+    foods_kcal_ph: "kcal",
+    foods_saved: "Food saved",
+    foods_deleted: "Food deleted",
     // transaction history (gluestack pattern, stage 5; real data, stage 14)
     money_activity: "Activity",
     money_back: "Back",

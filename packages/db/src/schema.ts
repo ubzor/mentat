@@ -226,6 +226,50 @@ export const healthEntries = sqliteTable(
   ],
 );
 
+/**
+ * The user's foods library (stage 0021): one row per known food name
+ * with its per-100 g values. Two sources: (1) auto-seeded from the first
+ * AI estimate of a not-yet-known food (never overwritten afterwards —
+ * the user's corrected value wins), (2) user edits in the "Мои продукты"
+ * screen (Food tab → top-right button). The parse prompt carries the
+ * library's NAMES so the LLM can semantically match a phrase's food
+ * against them; matched entries' values are computed deterministically
+ * from this table (per-100 g × grams) — zero estimate variance.
+ *
+ * Name matching is application-level (case-insensitive; the client also
+ * normalizes word order), so there is no DB-level unique constraint on
+ * the name — only a plain index for the per-user lookups.
+ */
+export const foods = sqliteTable(
+  "foods",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    /** canonical name in the user's language */
+    name: text("name").notNull(),
+    /** kilocalories per 100 g */
+    kcalPer100g: integer("kcal_per_100g").notNull(),
+    /** grams of protein per 100 g */
+    proteinPer100g: real("protein_per_100g").notNull().default(0),
+    /** grams of fat per 100 g */
+    fatPer100g: real("fat_per_100g").notNull().default(0),
+    /** grams of carbs per 100 g */
+    carbsPer100g: real("carbs_per_100g").notNull().default(0),
+    createdAt: text("created_at")
+      .notNull()
+      .default(now),
+    updatedAt: text("updated_at")
+      .notNull()
+      .default(now),
+  },
+  (table) => [
+    index("foods_user_id_idx").on(table.userId),
+    index("foods_user_name_idx").on(table.userId, table.name),
+  ],
+);
+
 export const passwordResets = sqliteTable(
   "password_resets",
   {
@@ -256,6 +300,8 @@ export type MoneyEntry = typeof moneyEntries.$inferSelect;
 export type NewMoneyEntry = typeof moneyEntries.$inferInsert;
 export type FoodEntry = typeof foodEntries.$inferSelect;
 export type NewFoodEntry = typeof foodEntries.$inferInsert;
+export type Food = typeof foods.$inferSelect;
+export type NewFood = typeof foods.$inferInsert;
 export type Med = typeof meds.$inferSelect;
 export type NewMed = typeof meds.$inferInsert;
 export type HealthEntry = typeof healthEntries.$inferSelect;

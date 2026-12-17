@@ -1,7 +1,15 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { router } from "expo-router";
 import { useMemo } from "react";
 import { api } from "@/api/client";
-import { createFood, deleteFood, listFood, updateFood } from "@/data/local";
+import {
+  createFood,
+  deleteFood,
+  findFoodRefByName,
+  listFood,
+  seedFoodRef,
+  updateFood,
+} from "@/data/local";
 import NutritionLogPattern, {
   matchCatalog,
   rowsToData,
@@ -50,6 +58,25 @@ export default function FoodScreen() {
 
   const on: Actions = {
     onAdd: async ({ title, grams }) => {
+      // Stage 0021: a foods-library hit is answered locally and
+      // DETERMINISTICALLY from the per-100 g row — no AI call (offline-
+      // safe, instant, zero variance). The name key is case- and
+      // word-order-insensitive ("индейка жареная" = "жареная индейка").
+      const known = findFoodRefByName(user.id, title);
+      if (known) {
+        const k = grams / 100;
+        createFood(user.id, {
+          title,
+          kcal: Math.round(known.kcalPer100g * k),
+          protein: +(known.proteinPer100g * k).toFixed(1),
+          fat: +(known.fatPer100g * k).toFixed(1),
+          carbs: +(known.carbsPer100g * k).toFixed(1),
+          grams,
+          eatenAt: new Date().toISOString(),
+        });
+        invalidate();
+        return;
+      }
       const est = await api.aiFoodEstimate(title, grams, token!);
       createFood(user.id, {
         title,
@@ -59,6 +86,15 @@ export default function FoodScreen() {
         carbs: est.carbs,
         grams,
         eatenAt: new Date().toISOString(),
+      });
+      // First-time food → seed the library from the estimate (insert-
+      // if-absent; the server's food-estimate route already did the same
+      // lookup server-side, so a hit here means a genuinely new food).
+      seedFoodRef(user.id, title, {
+        kcalPer100g: Math.round((est.kcal * 100) / grams),
+        proteinPer100g: +((est.protein * 100) / grams).toFixed(1),
+        fatPer100g: +((est.fat * 100) / grams).toFixed(1),
+        carbsPer100g: +((est.carbs * 100) / grams).toFixed(1),
       });
       invalidate();
     },
@@ -91,15 +127,38 @@ export default function FoodScreen() {
           grams: Math.round(g),
         });
       } else if (grams != null) {
-        const est = await api.aiFoodEstimate(title, grams, token!);
-        updateFood(user.id, entry.id, {
-          title,
-          kcal: est.kcal,
-          protein: est.protein,
-          fat: est.fat,
-          carbs: est.carbs,
-          grams,
-        });
+        // Stage 0021: same split as onAdd — a renamed-onto-library title
+        // re-derives values deterministically from the table row; only a
+        // genuinely non-library title goes to the AI (and then seeds the
+        // library from the estimate).
+        const known = findFoodRefByName(user.id, title);
+        if (known) {
+          const k = grams / 100;
+          updateFood(user.id, entry.id, {
+            title,
+            kcal: Math.round(known.kcalPer100g * k),
+            protein: +(known.proteinPer100g * k).toFixed(1),
+            fat: +(known.fatPer100g * k).toFixed(1),
+            carbs: +(known.carbsPer100g * k).toFixed(1),
+            grams,
+          });
+        } else {
+          const est = await api.aiFoodEstimate(title, grams, token!);
+          updateFood(user.id, entry.id, {
+            title,
+            kcal: est.kcal,
+            protein: est.protein,
+            fat: est.fat,
+            carbs: est.carbs,
+            grams,
+          });
+          seedFoodRef(user.id, title, {
+            kcalPer100g: Math.round((est.kcal * 100) / grams),
+            proteinPer100g: +((est.protein * 100) / grams).toFixed(1),
+            fatPer100g: +((est.fat * 100) / grams).toFixed(1),
+            carbsPer100g: +((est.carbs * 100) / grams).toFixed(1),
+          });
+        }
       } else {
         // non-catalogue entry stored without grams — the server estimate
         // requires a positive grams, so only the title can be updated
@@ -115,6 +174,12 @@ export default function FoodScreen() {
       deleteFood(user.id, entry.id);
       invalidate();
     },
+
+    // Stage 0021: the top-right button in the Food page header pushes
+    // the foods-library ("Мои продукты") page INSIDE the Food tab's
+    // nested Stack — the bottom tab bar stays attached, and tapping the
+    // «Еда» tab item or pressing Android back returns to this page.
+    onOpenFoods: () => router.push("/food/foods"),
   };
 
   return <NutritionLogPattern data={data} on={on} />;
