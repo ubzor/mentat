@@ -26,7 +26,9 @@ app.post("/", async (c) => {
   const d = await db();
 
   const user = await d.select().from(users).where(eq(users.email, email)).get();
-  if (!user || !verifyPassword(password, user.passwordHash)) {
+  // Stage 0022: OAuth-only accounts have no password hash (NULL) — they
+  // can only sign in through their provider's button.
+  if (!user || !user.passwordHash || !verifyPassword(password, user.passwordHash)) {
     return c.json({ error: "login_failed" }, 401);
   }
 

@@ -25,6 +25,10 @@ export const translations: Record<Locale, Dict> = {
     email_taken: "Этот email уже занят",
     invalid_body: "Неверные данные",
     password_min: "Пароль — минимум 6 символов",
+    or_continue: "или продолжите с",
+    google_signin_failed: "Не удалось войти через Google. Попробуйте ещё раз.",
+    google_signin_unavailable:
+      "Google-вход сейчас недоступен (сервер не настроен). Войдите по email.",
     // sections
     tasks: "Задачи",
     money: "Деньги",
@@ -120,6 +124,10 @@ export const translations: Record<Locale, Dict> = {
     email_taken: "This email is already taken",
     invalid_body: "Invalid data",
     password_min: "Password must be at least 6 characters",
+    or_continue: "or continue with",
+    google_signin_failed: "Could not sign in with Google. Please try again.",
+    google_signin_unavailable:
+      "Google sign-in is not available right now (server not configured). Sign in with email.",
     // sections
     tasks: "Tasks",
     money: "Money",

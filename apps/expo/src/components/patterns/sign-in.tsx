@@ -77,6 +77,8 @@ export type Actions = {
   forgotPassword?: () => void;
   /** Create an account. */
   signUp?: () => void;
+  /** Stage 0022 — the "Continue with Google" button (native Google sign-in). */
+  googleSignIn?: () => void | Promise<void>;
 };
 type Props = { data?: Data; on?: Actions; chrome?: { tabBar?: boolean } };
 
@@ -419,7 +421,9 @@ export default function SignInScreen({ data = SAMPLE, on = {}, chrome = {} }: Pr
             <AppleLogo color={c.fg} />
             <Text className="text-[15px] font-semibold text-foreground">Apple</Text>
           </SocialButton>
-          <SocialButton label="Continue with Google" onPress={comingSoon}>
+          {/* Stage 0022: wired to the app's Google sign-in when provided;
+              falls back to "coming soon" in the standalone catalog preview. */}
+          <SocialButton label="Continue with Google" onPress={on.googleSignIn ?? comingSoon}>
             <GoogleLogo />
             <Text className="text-[15px] font-semibold text-foreground">Google</Text>
           </SocialButton>

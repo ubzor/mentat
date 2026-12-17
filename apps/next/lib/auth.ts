@@ -18,7 +18,15 @@ export async function issueSession(
   return { token, expiresAt };
 }
 
-/** Resolve the user for a session token, purging expired sessions. */
+/**
+ * Resolve the user for a session token, purging expired sessions.
+ *
+ * Stage 0022 — sliding expiry: while a session is in use, its lifetime is
+ * extended by the full TTL whenever less than half of it remains, so a
+ * long offline period (phone asleep for weeks) does not kill the session
+ * the next time the app opens. At most one UPDATE per ~15 days per
+ * session.
+ */
 export async function getUserByToken(token: string): Promise<User | null> {
   const d = await db();
   const row = await d.select().from(sessions).where(eq(sessions.token, token)).get();
@@ -26,6 +34,15 @@ export async function getUserByToken(token: string): Promise<User | null> {
   if (row.expiresAt.getTime() < Date.now()) {
     await d.delete(sessions).where(eq(sessions.id, row.id)).run();
     return null;
+  }
+  const remainingMs = row.expiresAt.getTime() - Date.now();
+  if (remainingMs < SESSION_TTL_MS / 2) {
+    const extended = new Date(Date.now() + SESSION_TTL_MS);
+    await d
+      .update(sessions)
+      .set({ expiresAt: extended })
+      .where(eq(sessions.id, row.id))
+      .run();
   }
   return (await d.select().from(users).where(eq(users.id, row.userId)).get()) ?? null;
 }

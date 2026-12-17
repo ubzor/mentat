@@ -91,6 +91,17 @@ export const api = {
       body: { name, email, password },
     }),
 
+  /**
+   * Stage 0022 — Google sign-in. The ID token comes from the native
+   * Google sign-in flow (src/lib/google-signin.ts); the server verifies
+   * it and returns the usual `{ user, token }` session.
+   */
+  googleSignIn: (idToken: string) =>
+    request<AuthResponse>("/api/auth/google", {
+      method: "POST",
+      body: { idToken },
+    }),
+
   logout: (token: string) =>
     request<{ ok: boolean }>("/api/auth/logout", { method: "POST", token }),
 

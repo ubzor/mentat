@@ -30,6 +30,9 @@ export const translations: Record<Locale, Dict> = {
     email_taken: "Этот email уже занят",
     invalid_body: "Неверные данные",
     server_unreachable: "Сервер недоступен. Проверьте EXPO_PUBLIC_SERVER_URL.",
+    google_signin_failed: "Не удалось войти через Google. Попробуйте ещё раз.",
+    google_no_play_services:
+      "Google Play Services недоступны на этом устройстве — войдите по email и паролю.",
     // tabs
     home: "Главная",
     tasks: "Задачи",
@@ -525,6 +528,9 @@ export const translations: Record<Locale, Dict> = {
     email_taken: "This email is already taken",
     invalid_body: "Invalid data",
     server_unreachable: "Server unreachable. Check EXPO_PUBLIC_SERVER_URL.",
+    google_signin_failed: "Could not sign in with Google. Please try again.",
+    google_no_play_services:
+      "Google Play Services is not available on this device — sign in with email and password.",
     // tabs
     home: "Home",
     tasks: "Tasks",

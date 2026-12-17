@@ -1,6 +1,6 @@
 import { eq } from "drizzle-orm";
 import NetInfo from "@react-native-community/netinfo";
-import { api, type SyncPayload } from "@/api/client";
+import { api, ApiError, type SyncPayload } from "@/api/client";
 import { getDb } from "@/db";
 import {
   foodEntries,
@@ -11,7 +11,7 @@ import {
   outbox,
   tasks,
 } from "@/db/schema-client";
-import { useAuth } from "@/store/auth";
+import { signOutLocal, useAuth } from "@/store/auth";
 
 /**
  * Offline-first sync (last-write-wins):
@@ -123,8 +123,15 @@ export async function syncNow(): Promise<boolean> {
 
     notify();
     return true;
-  } catch {
-    // Offline or server error: keep the outbox, retry later.
+  } catch (e) {
+    // Stage 0022: a definitive 401 means the session is dead (expired or
+    // revoked server-side) — sign out locally so the app lands on the
+    // login screen. Any other failure (offline, server down/error): keep
+    // the outbox and the session, retry on the next cycle.
+    if (e instanceof ApiError && e.status === 401) {
+      void signOutLocal();
+      return false;
+    }
     return false;
   } finally {
     syncing = false;

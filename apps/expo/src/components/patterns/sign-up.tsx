@@ -99,6 +99,8 @@ export type Actions = {
   signUp?: (p: { name: string; email: string; password: string }) => void | Promise<void>;
   signIn?: () => void;
   back?: () => void;
+  /** Stage 0022 — the "Google" button (native Google sign-in). */
+  googleSignIn?: () => void | Promise<void>;
 };
 type Props = { data?: Data; on?: Actions; /** Extra top-bar controls (rendered right of the brand mark). */ header?: ReactNode; chrome?: { tabBar?: boolean } };
 
@@ -667,9 +669,10 @@ export default function SignUpScreen({ data = SAMPLE, on = {}, header, chrome = 
         <Animated.View entering={enter(5)} style={{ marginTop: 18, flexDirection: 'row', gap: 12 }}>
           {[
             { label: 'Apple', logo: <AppleLogo color={c.fg} /> },
-            { label: 'Google', logo: <GoogleLogo /> },
+            // Stage 0022: wired to the app's Google sign-in when provided.
+            { label: 'Google', logo: <GoogleLogo />, onPress: on.googleSignIn ?? comingSoon },
           ].map((s) => (
-            <Tap key={s.label} label={`Sign up with ${s.label}`} onPress={comingSoon} to={0.96} style={{ flex: 1 }}>
+            <Tap key={s.label} label={`Sign up with ${s.label}`} onPress={s.onPress ?? comingSoon} to={0.96} style={{ flex: 1 }}>
               <View className="h-[52px] rounded-[16px] border-[1.5px] flex-row items-center justify-center gap-[9px] border-border bg-muted">
                 {s.logo}
                 <Text className="text-[15px] font-semibold text-foreground">{s.label}</Text>

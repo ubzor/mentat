@@ -27,5 +27,9 @@ export const migrations = [
   {
     "id": "0006_married_squirrel_girl",
     "sql": "CREATE TABLE `foods` (\n\t`id` text PRIMARY KEY NOT NULL,\n\t`user_id` text NOT NULL,\n\t`name` text NOT NULL,\n\t`kcal_per_100g` integer NOT NULL,\n\t`protein_per_100g` real DEFAULT 0 NOT NULL,\n\t`fat_per_100g` real DEFAULT 0 NOT NULL,\n\t`carbs_per_100g` real DEFAULT 0 NOT NULL,\n\t`created_at` text DEFAULT (datetime('now')) NOT NULL,\n\t`updated_at` text DEFAULT (datetime('now')) NOT NULL,\n\tFOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE cascade\n);\n--> statement-breakpoint\nCREATE INDEX `foods_user_id_idx` ON `foods` (`user_id`);--> statement-breakpoint\nCREATE INDEX `foods_user_name_idx` ON `foods` (`user_id`,`name`);"
+  },
+  {
+    "id": "0007_wet_kabuki",
+    "sql": "PRAGMA foreign_keys=OFF;--> statement-breakpoint\nCREATE TABLE `__new_users` (\n\t`id` text PRIMARY KEY NOT NULL,\n\t`email` text NOT NULL,\n\t`password_hash` text,\n\t`name` text NOT NULL,\n\t`locale` text DEFAULT 'ru' NOT NULL,\n\t`google_sub` text,\n\t`created_at` text DEFAULT (datetime('now')) NOT NULL\n);\n--> statement-breakpoint\nINSERT INTO `__new_users`(\"id\", \"email\", \"password_hash\", \"name\", \"locale\", \"created_at\") SELECT \"id\", \"email\", \"password_hash\", \"name\", \"locale\", \"created_at\" FROM `users`;--> statement-breakpoint\nDROP TABLE `users`;--> statement-breakpoint\nALTER TABLE `__new_users` RENAME TO `users`;--> statement-breakpoint\nPRAGMA foreign_keys=ON;--> statement-breakpoint\nCREATE UNIQUE INDEX `users_email_unique` ON `users` (`email`);--> statement-breakpoint\nCREATE UNIQUE INDEX `users_google_sub_unique` ON `users` (`google_sub`);"
   }
 ] as const;

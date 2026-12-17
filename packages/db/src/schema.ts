@@ -6,9 +6,23 @@ const now = sql`(datetime('now'))`;
 export const users = sqliteTable("users", {
   id: text("id").primaryKey(),
   email: text("email").notNull().unique(),
-  passwordHash: text("password_hash").notNull(),
+  /**
+   * NULL for OAuth-only accounts (stage 0022): users created via
+   * `POST /api/auth/google` have no password. Password login for such
+   * accounts is rejected (no hash to verify against).
+   */
+  passwordHash: text("password_hash"),
   name: text("name").notNull(),
   locale: text("locale", { enum: ["ru", "en"] }).notNull().default("ru"),
+  /**
+   * Google's stable account ID — the `sub` claim of the Google ID token
+   * (stage 0022). UNIQUE: one Google account links to at most one Mentat
+   * user; NULL = not linked yet. Same-email identity rule: a Google login
+   * whose email matches an existing account is LINKED to it (this column
+   * gets set on that row), so one email = one account regardless of the
+   * login method.
+   */
+  googleSub: text("google_sub").unique(),
   createdAt: text("created_at")
     .notNull()
     .default(now),

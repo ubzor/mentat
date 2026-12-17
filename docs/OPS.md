@@ -54,6 +54,22 @@
     links (`/api/auth/forgot-password` returns the link as `devResetUrl` outside
     production so the loop is testable; in production it must point at the public
     web URL)
+  - `GOOGLE_CLIENT_ID_WEB=944130515196-lq5c8b0d501m4kn4f9ahj4fal9837c9v.apps.googleusercontent.com`
+    (stage 0022) — the WEB OAuth client of Google Cloud project `mentat-518017`.
+    `POST /api/auth/google` verifies the mobile client's ID token against it.
+    The app bakes the same value as `EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID` (see the
+    build command below) so the ID token's `aud` matches. (A separate ANDROID
+    OAuth client — `944130515196-5m9hdo0db8kkd67nbntgulfu2lqt2vgh.apps.googleusercontent.com`,
+    package `com.anonymous.mentatmobile` + signing-cert SHA-1
+    `5E:8F:16:06:2E:A3:CD:2C:4A:0D:54:78:76:BA:A6:F3:8C:AB:F6:25` — is matched
+    on-device by Play Services and never sent to the backend.)
+    ⚠ The registered SHA-1 is that of `apps/expo/android/app/debug.keystore`
+    (the Expo-template keystore the release build is signed with —
+    `signingConfigs.debug`). NOT the machine's `~/.android/debug.keystore`
+    (`84:85:DC:…`) — registering the wrong one makes Google token exchange
+    fail silently after the account picker (stage 0022 incident).
+    Check with: `keytool -list -v -keystore apps/expo/android/app/debug.keystore -storepass android | grep SHA1`
+    and `apksigner verify --print-certs <apk>`.
 
 ## Android app
 
@@ -73,7 +89,9 @@
   export JAVA_HOME=/home/ubz/tools/jdk-17 \
          ANDROID_HOME=/home/ubz/Android/Sdk \
          GRADLE_USER_HOME=/var/tmp/gradle-home
-  EXPO_PUBLIC_SERVER_URL=http://10.93.0.89:3000 ./gradlew assembleRelease
+  EXPO_PUBLIC_SERVER_URL=http://10.93.0.89:3000 \
+    EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID=944130515196-lq5c8b0d501m4kn4f9ahj4fal9837c9v.apps.googleusercontent.com \
+    ./gradlew assembleRelease
   ```
   - **Faster device-only builds:** by default Gradle builds **4 ABIs**
     (`armeabi-v7a, arm64-v8a, x86, x86_64`). For sideload testing on the
