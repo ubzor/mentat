@@ -1370,12 +1370,23 @@ function MedGroup({
           </RNText>
         </View>
         {/* Stage-0013 user-feedback round: once the window is marked
-            taken (the dose events are logged locally and ride the next
-            sync cycle to the server) the checkbox DISAPPEARS — there
-            is nothing left to edit. The card's emeraldTint background
-            is the "taken" signal. (`onDoseUndo` stays in the Actions
-            contract for future surfaces.) */}
-        {groupTaken ? null : editable ? (
+            taken there is nothing left to edit. Stage 0019 (user
+            request): instead of the checkbox disappearing, the header
+            shows the emerald «Отмечено» label. The card's emeraldTint
+            background is the "taken" signal. (`onDoseUndo` stays in
+            the Actions contract for future surfaces.) */}
+        {groupTaken ? (
+          <RNText
+            style={{
+              color: pal.emeraldBright,
+              fontSize: 13.5,
+              fontWeight: "700",
+              letterSpacing: -0.1,
+            }}
+          >
+            {t("med_group_taken")}
+          </RNText>
+        ) : editable ? (
           <GPressable
             onPress={onMark}
             accessibilityLabel={t("med_slot_mark")}
@@ -2661,7 +2672,18 @@ export default function HealthLogPattern({
   };
 
   // The group checkbox loops this once per med — the server
-  // confirmation (sync + toast) must happen ONCE per tap, not per med.
+  // confirmation (sync + toast) must happen ONCE per tap, not per med,
+  // and AFTER the whole batch of local writes. The group press marks
+  // every med of the slot synchronously in one forEach; confirming from
+  // inside the FIRST iteration snapshots the outbox while it still
+  // holds only that med's ops (stage 0019: the 2026-12-17 incident) —
+  // the push sends just the first med, the subsequent pull (which
+  // REPLACES the local tables with the server state) then deletes the
+  // other meds' dose rows locally, the page reverts to unmarked, the
+  // user re-taps, and the re-marked meds get NEW row ids → duplicate
+  // rows on the server (the upsert key is the row id). Deferring the
+  // confirm to a macrotask runs it after the synchronous forEach
+  // completes → the snapshot sees every op of the batch.
   const doseBatchRef = React.useRef(false);
   const handleTaken = (med: MedDef) => {
     if (!on.onDoseTaken) {
@@ -2673,8 +2695,8 @@ export default function HealthLogPattern({
     doseBatchRef.current = true;
     setTimeout(() => {
       doseBatchRef.current = false;
+      void confirmOnServer(t("health_toast_dose_marked"));
     }, 0);
-    void confirmOnServer(t("health_toast_dose_marked"));
   };
 
   const handleSaveMed = (input: MedInput) => {

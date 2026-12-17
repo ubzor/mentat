@@ -466,6 +466,9 @@ export const translations: Record<Locale, Dict> = {
     charts_cat_apparel: "Одежда",
     charts_cat_accessories: "Аксессуары",
     med_slot_mark: "Отметить приём этого времени как принятый",
+    // stage 0019 (user request): the marked group's header label —
+    // shown in place of the checkbox once the window is taken
+    med_group_taken: "Отмечено",
     // stage 0013 (user-feedback round): the med group's header row
     health_med_intake: "Приём препаратов",
     // stage 0013 (user-feedback round): server-confirmation toasts
@@ -942,6 +945,9 @@ export const translations: Record<Locale, Dict> = {
     charts_cat_apparel: "Apparel",
     charts_cat_accessories: "Accessories",
     med_slot_mark: "Mark this time window's doses as taken",
+    // stage 0019: the marked group's header label (replaces the
+    // checkbox once the window is taken)
+    med_group_taken: "Marked",
     // stage 0013 (user-feedback round): the med group's header row
     health_med_intake: "Medication intake",
     // stage 0013 (user-feedback round): server-confirmation toasts

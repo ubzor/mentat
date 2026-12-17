@@ -82,6 +82,22 @@ export async function syncNow(): Promise<boolean> {
     //    is ONE transaction: if any insert fails, the deletes roll
     //    back and the local data survives the sync cycle (the last
     //    good local state is kept rather than an empty one).
+    //
+    //    Stage 0019: skip the replace if fresh local writes landed
+    //    DURING this cycle (their outbox ops arrived after the
+    //    snapshot above — e.g. the med group's checkbox marks every
+    //    med of the slot in one synchronous loop, or the 30 s interval
+    //    cycle overlapped a user action). The server state would lack
+    //    those rows, so the replace would clobber them locally while
+    //    their ops survive in the outbox; re-doing the action then
+    //    creates NEW row ids → duplicate rows on the server (the
+    //    2026-12-17 incident). The rows are still local and visible;
+    //    the next cycle pushes the fresh ops and pulls the full state.
+    const pending = d.select().from(outbox).all();
+    if (pending.length > 0) {
+      notify();
+      return true;
+    }
     const data = await api.syncAll(token);
     d.transaction((tx) => {
       tx.delete(tasks).where(eq(tasks.userId, user.id)).run();
