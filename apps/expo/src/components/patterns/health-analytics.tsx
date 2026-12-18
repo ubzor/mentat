@@ -49,14 +49,30 @@
  *    Revenue / Orders / Visitors / Conversion);
  *  - weight = 1 point/day (the day's weight row), BP/pulse = up to 2
  *    points/day (morning + bedtime — the "evening" slot carries no
- *    vitals, see VITALS_BY_SLOT in medication-reminders.tsx);
- *  - the bottom "Top products"-style section keeps the reference's demo
- *    content and is NOT data-bound (user decision).
+ *    vitals, see VITALS_BY_SLOT in medication-reminders.tsx).
  *
- * Data contract (stage-6 convention): the screen receives `ChartsData`
- * (points + previous-window points per period × metric) mapped from local
- * `health_entries` rows by the exported `rowsToCharts(rows, now)`. No
- * write actions — the page is read-only. Without `data` it runs on
+ * Stage 0026 (revision): the bottom "Топ товаров" demo section is
+ * REPLACED by a real period summary (the user's request — "сделай
+ * настоящую сводку за тот период, который выбран сверху"):
+ *  - weight row: the period's FIRST → LAST measurement + the Δ badge
+ *    (loss = emerald, gain = rose — the app's down/up semantics), plus
+ *    the goal line ("Цель: N кг · до цели M кг" / "Цель достигнута" /
+ *    "Цель не задана");
+ *  - BP row: the period MEAN + the peak vs the user's norm
+ *    ("ср. 125/81 · пик 133/87" + "Норма: ≤130 / ≤85") with a
+ *    «в норме» / «выше нормы» chip (mean strictly above either limit
+ *    → rose); pulse row: the same shape;
+ *  - the goal / norm values are EDITABLE in place: tapping a metric's
+ *    line expands the row into a small numeric form (comma-tolerant
+ *    parsing, the «Мои продукты» idiom) — saving writes the
+ *    per-user `user_goals` row locally-first (DB + outbox → server,
+ *    LWW-by-updatedAt) through `Actions.onSaveGoals`.
+ *
+ * Data contract: the screen receives `ChartsData` (points +
+ * previous-window points per period × metric) mapped from local
+ * `health_entries` rows by the exported `rowsToCharts(rows, now)`, and
+ * the user's goals row (`GoalsRow | null` — null = never saved, the
+ * card shows the schema defaults). Without `data` it runs on
  * SAMPLE_CHARTS (standalone preview).
  *
  * react-native-svg for the chart; Reanimated for every animation
@@ -64,7 +80,16 @@
  * staggered FadeInDown entrances, demo-bar springs); GPressable for the
  * pressable surfaces.
  */
-import { GPressable } from "@/components/ui/gluestack";
+import {
+  GButton,
+  GButtonText,
+  GInput,
+  GInputField,
+  GPressable,
+  GToast,
+  GToastTitle,
+  useGToast,
+} from "@/components/ui/gluestack";
 import { localIso } from "@/lib/use-today";
 import { useLocale } from "@/i18n";
 import { useAppScheme } from "@/store/theme";
@@ -79,10 +104,10 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import {
   ArrowLeft,
-  Footprints,
-  ShoppingBag,
-  Shirt,
-  Watch,
+  Gauge,
+  HeartPulse,
+  Pencil,
+  Weight,
   type LucideIcon,
 } from "lucide-react-native";
 import Animated, {
@@ -91,7 +116,6 @@ import Animated, {
   FadeInDown,
   useAnimatedStyle,
   useSharedValue,
-  withDelay,
   withRepeat,
   withSpring,
   withTiming,
@@ -118,6 +142,11 @@ function usePalette() {
     /** segmented-control track + demo bar track */
     track: dark ? "#1A1A1D" : "#E9E9ED",
     accent: dark ? "#3B82F6" : "#1064FF",
+    /** stage 0026 — status semantics (emerald = OK / loss, rose = bad / gain) */
+    emerald: "#10B981",
+    rose: "#F43F5E",
+    emeraldTint: dark ? "rgba(16,185,129,0.16)" : "rgba(16,185,129,0.1)",
+    roseTint: dark ? "rgba(244,63,94,0.16)" : "rgba(244,63,94,0.1)",
   };
 }
 type Palette = ReturnType<typeof usePalette>;
@@ -164,9 +193,35 @@ export type ChartsData = {
 export type Actions = {
   /** header back button — pops back to the Health tab's main page */
   onBack?: () => void;
+  /**
+   * Stage 0026 — persist a goal edit from the summary card's inline
+   * form. The thin screen does the local-first write (DB + outbox →
+   * server) + the query invalidation.
+   */
+  onSaveGoals?: (input: GoalsSaveInput) => void;
 };
 
-type Props = { data?: ChartsData; on?: Actions };
+type Props = { data?: ChartsData; goals?: GoalsRow | null; on?: Actions };
+
+/** Stage 0026 — the user's goals row (0 or 1 rows per user). */
+export interface GoalsRow {
+  /** kg; null = no weight goal set yet */
+  targetWeightKg: number | null;
+  /** the upper "still normal" systolic bound, mmHg */
+  bpSysMax: number;
+  /** the upper "still normal" diastolic bound, mmHg */
+  bpDiaMax: number;
+  /** the upper "still normal" resting pulse, bpm */
+  pulseMax: number;
+}
+
+/** A saved goal edit — only the fields the metric's form carries. */
+export interface GoalsSaveInput {
+  targetWeightKg?: number | null;
+  bpSysMax?: number;
+  bpDiaMax?: number;
+  pulseMax?: number;
+}
 
 // ─── Constants ──────────────────────────────────────────────────────────────
 
@@ -191,22 +246,16 @@ const METRICS: MetricMeta[] = [
   { key: "pulse", shortKey: "charts_pulse_s", decimals: 0 },
 ];
 
-/** The bottom demo section's content — the reference's own demo values
- *  (stage decision: kept as in the original, NOT data-bound). */
-const DEMO_PRODUCTS: {
-  name: string;
-  kindKey: string;
-  revenue: string;
-  units: number;
-  share: number;
-  icon: LucideIcon;
-  tint: string;
-}[] = [
-  { name: "Weekend Derby", kindKey: "charts_cat_shoes", revenue: "$6,256", units: 111, share: 0.34, icon: Footprints, tint: "#1064FF" },
-  { name: "Canvas Tote", kindKey: "charts_cat_bags", revenue: "$4,784", units: 85, share: 0.26, icon: ShoppingBag, tint: "#F59E0B" },
-  { name: "Linen Overshirt", kindKey: "charts_cat_apparel", revenue: "$4,048", units: 72, share: 0.22, icon: Shirt, tint: "#10B981" },
-  { name: "Field Watch", kindKey: "charts_cat_accessories", revenue: "$3,312", units: 59, share: 0.18, icon: Watch, tint: "#EC4899" },
-];
+/**
+ * Stage 0026 — the schema defaults shown while the user has never
+ * saved a goals row (the row is created lazily on the first edit).
+ */
+const GOALS_DEFAULTS: GoalsRow = {
+  targetWeightKg: null,
+  bpSysMax: 130,
+  bpDiaMax: 85,
+  pulseMax: 80,
+};
 
 // Chart geometry — the reference's exact numbers (stage log).
 const CHART_H = 168;
@@ -394,6 +443,12 @@ function useFmt() {
       },
       num: (n: number, decimals: number) =>
         n.toLocaleString(tag, { maximumFractionDigits: decimals }),
+      /** "−1,0" / "-1.0" — always one decimal (the weight Δ badge). */
+      signed1: (n: number) =>
+        n.toLocaleString(tag, {
+          minimumFractionDigits: 1,
+          maximumFractionDigits: 1,
+        }),
     }),
     [tag],
   );
@@ -1075,111 +1130,608 @@ function LegendChip({
   );
 }
 
-/** One demo "top product" row (the reference's `J` component): icon chip,
- *  name + value, meta line, and a share bar that springs to
- *  (share / maxShare)·100% after a 350 + 80·index ms delay. */
-function DemoProductRow({
-  product,
-  index,
+// ─── Stage 0026 — the real period summary (replaces the demo section) ─────
+
+/** The "numeric" keyboard shows "," as the decimal key on RU-locale
+ *  devices (the «Мои продукты» idiom). */
+function parseNum(s: string): number | null {
+  const v = Number.parseFloat(s.trim().replace(",", "."));
+  return Number.isFinite(v) && v >= 0 ? v : null;
+}
+
+/** The «в норме» / «выше нормы» pill of a BP / pulse row. */
+function StatusChip({ ok, pal }: { ok: boolean; pal: Palette }) {
+  const { t } = useLocale();
+  return (
+    <View
+      style={{
+        paddingHorizontal: 8,
+        paddingVertical: 3,
+        borderRadius: 999,
+        backgroundColor: ok ? pal.emeraldTint : pal.roseTint,
+      }}
+    >
+      <RNText
+        style={{
+          fontSize: 11,
+          fontWeight: "700",
+          color: ok ? pal.emerald : pal.rose,
+        }}
+      >
+        {t(ok ? "charts_sum_in_norm" : "charts_sum_above_norm")}
+      </RNText>
+    </View>
+  );
+}
+
+type GoalEditKind = "weight" | "bp" | "pulse";
+
+/**
+ * The inline goal-edit form (the row expands into it, the «Мои
+ * продукты» row-expand idiom, compressed to one/two numeric fields +
+ * «Сохранить»/«Отмена»). An EMPTY weight field means "clear the goal"
+ * (saves NULL); the limit fields must always carry a valid number.
+ */
+function GoalEditForm({
+  kind,
+  initialWeight,
+  initialSys,
+  initialDia,
+  initialPulse,
+  onSave,
+  onCancel,
   pal,
 }: {
-  product: (typeof DEMO_PRODUCTS)[number];
-  index: number;
+  kind: GoalEditKind;
+  initialWeight: number | null;
+  initialSys: number;
+  initialDia: number;
+  initialPulse: number;
+  onSave: (input: GoalsSaveInput) => void;
+  onCancel: () => void;
   pal: Palette;
 }) {
   const { t } = useLocale();
-  const w = useSharedValue(0);
-  useEffect(() => {
-    w.value = withDelay(
-      350 + 80 * index,
-      withSpring(product.share / DEMO_PRODUCTS[0].share, {
-        damping: 18,
-        stiffness: 110,
-      }),
-    );
-  }, [index, product.share, w]);
-  const barStyle = useAnimatedStyle(() => ({
-    width: `${100 * w.value}%`,
-  }));
-  const Icon = product.icon;
+  const [wStr, setWStr] = useState(
+    initialWeight != null ? String(initialWeight).replace(".", ",") : "",
+  );
+  const [sysStr, setSysStr] = useState(String(initialSys));
+  const [diaStr, setDiaStr] = useState(String(initialDia));
+  const [pulseStr, setPulseStr] = useState(String(initialPulse));
+
+  const inputStyle = {
+    backgroundColor: pal.track,
+    borderWidth: 1,
+    borderColor: pal.faint,
+  } as const;
+
+  const labelStyle = {
+    color: pal.muted,
+    fontSize: 11,
+    fontWeight: "700" as const,
+    textTransform: "uppercase" as const,
+    letterSpacing: 0.6,
+  };
+
+  const save = () => {
+    if (kind === "weight") {
+      const raw = wStr.trim();
+      if (raw !== "" && parseNum(raw) == null) return;
+      onSave({ targetWeightKg: raw === "" ? null : (parseNum(raw) ?? null) });
+    } else if (kind === "bp") {
+      const sys = parseNum(sysStr);
+      const dia = parseNum(diaStr);
+      if (sys == null || dia == null) return;
+      onSave({ bpSysMax: Math.round(sys), bpDiaMax: Math.round(dia) });
+    } else {
+      const p = parseNum(pulseStr);
+      if (p == null) return;
+      onSave({ pulseMax: Math.round(p) });
+    }
+  };
+
   return (
-    <View style={{ flexDirection: "row", alignItems: "center", gap: 12, paddingVertical: 11 }}>
+    <View style={{ paddingTop: 4, paddingBottom: 4 }}>
+      {kind === "weight" && (
+        <>
+          <RNText style={labelStyle}>{t("charts_sum_edit_weight")}</RNText>
+          <View style={{ marginTop: 6 }}>
+            <GInput style={inputStyle}>
+              <GInputField
+                placeholder={t("charts_sum_edit_weight")}
+                placeholderTextColor={pal.faint}
+                keyboardType="numeric"
+                style={{ color: pal.fg }}
+                value={wStr}
+                onChangeText={setWStr}
+              />
+            </GInput>
+          </View>
+        </>
+      )}
+      {kind === "bp" && (
+        <View style={{ flexDirection: "row", gap: 8 }}>
+          <View style={{ flex: 1 }}>
+            <RNText style={labelStyle}>{t("charts_sum_edit_sys")}</RNText>
+            <View style={{ marginTop: 6 }}>
+              <GInput style={inputStyle}>
+                <GInputField
+                  keyboardType="numeric"
+                  style={{ color: pal.fg }}
+                  value={sysStr}
+                  onChangeText={setSysStr}
+                />
+              </GInput>
+            </View>
+          </View>
+          <View style={{ flex: 1 }}>
+            <RNText style={labelStyle}>{t("charts_sum_edit_dia")}</RNText>
+            <View style={{ marginTop: 6 }}>
+              <GInput style={inputStyle}>
+                <GInputField
+                  keyboardType="numeric"
+                  style={{ color: pal.fg }}
+                  value={diaStr}
+                  onChangeText={setDiaStr}
+                />
+              </GInput>
+            </View>
+          </View>
+        </View>
+      )}
+      {kind === "pulse" && (
+        <>
+          <RNText style={labelStyle}>{t("charts_sum_edit_pulse")}</RNText>
+          <View style={{ marginTop: 6 }}>
+            <GInput style={inputStyle}>
+              <GInputField
+                placeholder={t("charts_sum_edit_pulse")}
+                placeholderTextColor={pal.faint}
+                keyboardType="numeric"
+                style={{ color: pal.fg }}
+                value={pulseStr}
+                onChangeText={setPulseStr}
+              />
+            </GInput>
+          </View>
+        </>
+      )}
       <View
         style={{
-          width: 42,
-          height: 42,
-          borderRadius: 13,
-          alignItems: "center",
-          justifyContent: "center",
-          backgroundColor: `${product.tint}22`,
+          flexDirection: "row",
+          gap: 10,
+          marginTop: 14,
         }}
       >
-        <Icon size={20} color={product.tint} />
-      </View>
-      <View style={{ flex: 1 }}>
-        <View
-          style={{
-            flexDirection: "row",
-            justifyContent: "space-between",
-            alignItems: "baseline",
-          }}
+        <GButton
+          size="md"
+          onPress={onCancel}
+          accessibilityLabel={t("cancel")}
+          className="flex-1"
+          style={{ backgroundColor: pal.track }}
         >
-          <RNText style={{ fontSize: 15, fontWeight: "600", color: pal.fg }}>
-            {product.name}
-          </RNText>
-          <RNText style={{ fontSize: 15, fontWeight: "700", color: pal.fg, ...TAB_NUM }}>
-            {product.revenue}
-          </RNText>
-        </View>
-        <View
-          style={{
-            flexDirection: "row",
-            justifyContent: "space-between",
-            marginTop: 2,
-          }}
+          <GButtonText style={{ color: pal.fg, fontWeight: "700" }}>
+            {t("cancel")}
+          </GButtonText>
+        </GButton>
+        <GButton
+          size="md"
+          onPress={save}
+          accessibilityLabel={t("save")}
+          className="flex-1"
+          style={{ backgroundColor: pal.accent }}
         >
-          <RNText style={{ fontSize: 12.5, color: pal.muted }}>
-            {t(product.kindKey)}
-          </RNText>
-          <RNText style={{ fontSize: 12.5, color: pal.muted, ...TAB_NUM }}>
-            {product.units} {t("charts_sold")}
-          </RNText>
-        </View>
-        <View
-          style={{
-            height: 5,
-            borderRadius: 3,
-            marginTop: 8,
-            backgroundColor: pal.track,
-            overflow: "hidden",
-          }}
-        >
-          <Animated.View
-            style={[
-              { height: 5, borderRadius: 3, backgroundColor: product.tint },
-              barStyle,
-            ]}
-          />
-        </View>
+          <GButtonText style={{ color: "#FFFFFF", fontWeight: "700" }}>
+            {t("save")}
+          </GButtonText>
+        </GButton>
       </View>
     </View>
   );
 }
 
+/**
+ * One metric's icon chip (the demo section's 42 dp tinted square —
+ * same geometry, now tinted with the metric's own line colour).
+ */
+function MetricIconChip({
+  icon: Icon,
+  tint,
+  pal,
+}: {
+  icon: LucideIcon;
+  tint: string;
+  pal: Palette;
+}) {
+  return (
+    <View
+      style={{
+        width: 42,
+        height: 42,
+        borderRadius: 13,
+        alignItems: "center",
+        justifyContent: "center",
+        backgroundColor: `${tint}22`,
+      }}
+    >
+      <Icon size={20} color={tint} />
+    </View>
+  );
+}
+
+/**
+ * The "Сводка за период" card (stage 0026): three metric rows —
+ * weight (first → last + Δ + goal line), BP (mean + peak + norm +
+ * status), pulse (mean + peak + norm + status). The goal / norm line
+ * of every row is tappable → the row expands into GoalEditForm.
+ *
+ * All numbers come from the SAME `ChartsData` the chart draws (the
+ * period's points) — no extra queries.
+ */
+function SummaryCard({
+  data,
+  period,
+  goals,
+  editing,
+  onEdit,
+  onCancelEdit,
+  onSaveGoals,
+  pal,
+  fmt,
+}: {
+  data: ChartsData;
+  period: PeriodKey;
+  goals: GoalsRow;
+  editing: GoalEditKind | null;
+  onEdit: (kind: GoalEditKind) => void;
+  onCancelEdit: () => void;
+  onSaveGoals: (input: GoalsSaveInput) => void;
+  pal: Palette;
+  fmt: Fmt;
+}) {
+  const { t } = useLocale();
+  const series = data.periods[period];
+
+  const wPts = series.weight.points;
+  const wFirst = wPts.length ? wPts[0].value : null;
+  const wLast = wPts.length ? wPts[wPts.length - 1].value : null;
+  const wDelta =
+    wFirst != null && wLast != null && wPts.length > 1 ? wLast - wFirst : null;
+
+  const mean = (pts: { value: number }[]) =>
+    pts.length ? pts.reduce((s, p) => s + p.value, 0) / pts.length : null;
+  const peak = (pts: { value: number }[]) =>
+    pts.length ? Math.max(...pts.map((p) => p.value)) : null;
+
+  const avgSys = mean(series.systolic.points);
+  const avgDia = mean(series.diastolic.points);
+  const peakSys = peak(series.systolic.points);
+  const peakDia = peak(series.diastolic.points);
+  const avgPulse = mean(series.pulse.points);
+  const peakPulse = peak(series.pulse.points);
+
+  // The status chip compares the period MEAN against the user's limits
+  // (a single spike doesn't colour the whole period — the peak stays
+  // visible in the numbers).
+  const bpHasData = avgSys != null && avgDia != null;
+  const bpAbove =
+    bpHasData && (avgSys > goals.bpSysMax || avgDia > goals.bpDiaMax);
+  const pulseHasData = avgPulse != null;
+  const pulseAbove = pulseHasData && avgPulse > goals.pulseMax;
+
+  const weightColor = metricColor("weight", pal);
+  const sysColor = metricColor("systolic", pal);
+  const pulseColor = metricColor("pulse", pal);
+
+  const rowStyle = {
+    paddingTop: 13,
+    paddingBottom: 13,
+    borderBottomWidth: 1,
+    borderBottomColor: pal.gridLine,
+  } as const;
+
+  return (
+    <Animated.View
+      entering={FadeInDown.delay(350).duration(420)}
+      style={{
+        marginTop: 12,
+        borderRadius: 24,
+        paddingHorizontal: 18,
+        paddingTop: 16,
+        paddingBottom: 2,
+        backgroundColor: pal.card,
+      }}
+    >
+      <RNText
+        style={{
+          fontSize: 17,
+          fontWeight: "700",
+          letterSpacing: -0.3,
+          color: pal.fg,
+        }}
+      >
+        {t("charts_summary_title")}
+      </RNText>
+
+      {/* ── Weight ─────────────────────────────────────────────────── */}
+      <View style={rowStyle}>
+        {editing === "weight" ? (
+          <GoalEditForm
+            kind="weight"
+            initialWeight={goals.targetWeightKg}
+            initialSys={goals.bpSysMax}
+            initialDia={goals.bpDiaMax}
+            initialPulse={goals.pulseMax}
+            onSave={onSaveGoals}
+            onCancel={onCancelEdit}
+            pal={pal}
+          />
+        ) : (
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
+            <MetricIconChip icon={Weight} tint={weightColor} pal={pal} />
+            <View style={{ flex: 1 }}>
+              <View
+                style={{
+                  flexDirection: "row",
+                  justifyContent: "space-between",
+                  alignItems: "center",
+                  gap: 8,
+                }}
+              >
+                <RNText style={{ fontSize: 15, fontWeight: "600", color: pal.fg }}>
+                  {t("charts_weight_s")}
+                </RNText>
+                <View
+                  style={{
+                    flexDirection: "row",
+                    alignItems: "center",
+                    gap: 6,
+                  }}
+                >
+                  <RNText
+                    style={{
+                      fontSize: 15,
+                      fontWeight: "700",
+                      color: wLast != null ? pal.fg : pal.muted,
+                      ...TAB_NUM,
+                    }}
+                  >
+                    {wFirst != null && wLast != null && wPts.length > 1
+                      ? `${fmt.num(wFirst, 1)} → ${fmt.num(wLast, 1)}`
+                      : wLast != null
+                        ? fmt.num(wLast, 1)
+                        : "—"}
+                  </RNText>
+                  {wDelta != null && (
+                    <View
+                      style={{
+                        paddingHorizontal: 7,
+                        paddingVertical: 2.5,
+                        borderRadius: 999,
+                        backgroundColor:
+                          wDelta < 0 ? pal.emeraldTint : pal.roseTint,
+                      }}
+                    >
+                      <RNText
+                        style={{
+                          fontSize: 11.5,
+                          fontWeight: "700",
+                          color: wDelta < 0 ? pal.emerald : pal.rose,
+                          ...TAB_NUM,
+                        }}
+                      >
+                        {fmt.signed1(wDelta)} {t("health_kg")}
+                      </RNText>
+                    </View>
+                  )}
+                </View>
+              </View>
+              <GPressable
+                onPress={() => onEdit("weight")}
+                accessibilityLabel={t("charts_sum_edit_weight_a11y")}
+                hitSlop={8}
+                style={{
+                  marginTop: 3,
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: 5,
+                }}
+              >
+                <RNText
+                  numberOfLines={2}
+                  style={{ fontSize: 12.5, color: pal.muted, ...TAB_NUM }}
+                >
+                  {goals.targetWeightKg == null
+                    ? t("charts_sum_goal_unset")
+                    : wLast != null && wLast <= goals.targetWeightKg
+                      ? t("charts_sum_goal_reached")
+                      : `${t("charts_sum_goal")}: ${fmt.num(goals.targetWeightKg, 1)} ${t("health_kg")}` +
+                        (wLast != null
+                          ? ` · ${t("charts_sum_to_goal")} ${fmt.num(wLast - goals.targetWeightKg, 1)} ${t("health_kg")}`
+                          : "")}
+                </RNText>
+                {/* the edit affordance: the line is tappable */}
+                <Pencil size={13} color={pal.muted} strokeWidth={2.2} />
+              </GPressable>
+            </View>
+          </View>
+        )}
+      </View>
+
+      {/* ── Blood pressure ─────────────────────────────────────────── */}
+      <View style={rowStyle}>
+        {editing === "bp" ? (
+          <GoalEditForm
+            kind="bp"
+            initialWeight={goals.targetWeightKg}
+            initialSys={goals.bpSysMax}
+            initialDia={goals.bpDiaMax}
+            initialPulse={goals.pulseMax}
+            onSave={onSaveGoals}
+            onCancel={onCancelEdit}
+            pal={pal}
+          />
+        ) : (
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
+            <MetricIconChip icon={HeartPulse} tint={sysColor} pal={pal} />
+            <View style={{ flex: 1 }}>
+              <View
+                style={{
+                  flexDirection: "row",
+                  justifyContent: "space-between",
+                  alignItems: "center",
+                  gap: 8,
+                }}
+              >
+                <RNText style={{ fontSize: 15, fontWeight: "600", color: pal.fg }}>
+                  {t("charts_sum_bp")}
+                </RNText>
+                {bpHasData && <StatusChip ok={!bpAbove} pal={pal} />}
+              </View>
+              <GPressable
+                onPress={() => onEdit("bp")}
+                accessibilityLabel={t("charts_sum_edit_bp_a11y")}
+                hitSlop={8}
+                style={{
+                  marginTop: 3,
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: 4,
+                }}
+              >
+                {bpHasData ? (
+                  <RNText
+                    style={{ fontSize: 12.5, color: pal.muted, ...TAB_NUM }}
+                  >
+                    {t("charts_sum_avg")} {Math.round(avgSys)}/{Math.round(avgDia)}
+                    {peakSys != null && peakDia != null
+                      ? ` · ${t("charts_sum_peak")} ${peakSys}/${peakDia}`
+                      : ""}
+                    {" · "}
+                  </RNText>
+                ) : null}
+                <RNText
+                  style={{ fontSize: 12.5, color: pal.muted, ...TAB_NUM }}
+                >
+                  {t("charts_sum_norm")}: ≤{goals.bpSysMax} / ≤{goals.bpDiaMax}
+                </RNText>
+                {/* the edit affordance: the line is tappable */}
+                <Pencil size={13} color={pal.muted} strokeWidth={2.2} />
+              </GPressable>
+            </View>
+          </View>
+        )}
+      </View>
+
+      {/* ── Pulse ──────────────────────────────────────────────────── */}
+      <View style={{ ...rowStyle, borderBottomWidth: 0 }}>
+        {editing === "pulse" ? (
+          <GoalEditForm
+            kind="pulse"
+            initialWeight={goals.targetWeightKg}
+            initialSys={goals.bpSysMax}
+            initialDia={goals.bpDiaMax}
+            initialPulse={goals.pulseMax}
+            onSave={onSaveGoals}
+            onCancel={onCancelEdit}
+            pal={pal}
+          />
+        ) : (
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
+            <MetricIconChip icon={Gauge} tint={pulseColor} pal={pal} />
+            <View style={{ flex: 1 }}>
+              <View
+                style={{
+                  flexDirection: "row",
+                  justifyContent: "space-between",
+                  alignItems: "center",
+                  gap: 8,
+                }}
+              >
+                <RNText style={{ fontSize: 15, fontWeight: "600", color: pal.fg }}>
+                  {t("charts_pulse_s")}
+                </RNText>
+                {pulseHasData && <StatusChip ok={!pulseAbove} pal={pal} />}
+              </View>
+              <GPressable
+                onPress={() => onEdit("pulse")}
+                accessibilityLabel={t("charts_sum_edit_pulse_a11y")}
+                hitSlop={8}
+                style={{
+                  marginTop: 3,
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: 4,
+                }}
+              >
+                {pulseHasData ? (
+                  <RNText
+                    style={{ fontSize: 12.5, color: pal.muted, ...TAB_NUM }}
+                  >
+                    {t("charts_sum_avg")} {Math.round(avgPulse)}
+                    {peakPulse != null
+                      ? ` · ${t("charts_sum_peak")} ${peakPulse}`
+                      : ""}
+                    {" · "}
+                  </RNText>
+                ) : null}
+                <RNText
+                  style={{ fontSize: 12.5, color: pal.muted, ...TAB_NUM }}
+                >
+                  {t("charts_sum_norm")}: ≤{goals.pulseMax}
+                </RNText>
+                {/* the edit affordance: the line is tappable */}
+                <Pencil size={13} color={pal.muted} strokeWidth={2.2} />
+              </GPressable>
+            </View>
+          </View>
+        )}
+      </View>
+    </Animated.View>
+  );
+}
+
 // ─── Screen ─────────────────────────────────────────────────────────────────
 
-export default function HealthAnalytics({ data, on }: Props) {
+export default function HealthAnalytics({ data, goals, on }: Props) {
   const { t } = useLocale();
   const pal = usePalette();
   const insets = useSafeAreaInsets();
   const { width: winW } = useWindowDimensions();
   const fmt = useFmt();
+  const toast = useGToast();
 
   const d = data ?? SAMPLE_CHARTS;
   const [period, setPeriod] = useState<PeriodKey>("7D");
   // user-feedback round: MULTI-select (0…4 metrics), not one metric
   const [selected, setSelected] = useState<MetricKey[]>(["weight"]);
   const [scrub, setScrub] = useState<number | null>(null);
+  // Stage 0026: which goal's inline edit form is expanded (null = none).
+  const [editingGoal, setEditingGoal] = useState<GoalEditKind | null>(null);
+
+  // The user's goals row — null = never saved → the schema defaults.
+  const g = goals ?? GOALS_DEFAULTS;
+
+  const handleSaveGoals = (input: GoalsSaveInput) => {
+    on?.onSaveGoals?.(input);
+    setEditingGoal(null);
+    toast.show({
+      placement: "top",
+      duration: 2600,
+      render: () => (
+        <GToast
+          style={{
+            backgroundColor: pal.card,
+            borderWidth: 1,
+            borderColor: pal.faint,
+            marginTop: insets.top + 4,
+          }}
+        >
+          <GToastTitle style={{ color: pal.fg }}>{t("health_toast_saved")}</GToastTitle>
+        </GToast>
+      ),
+    });
+  };
 
   // The series drawn on the shared DATE axis — METRICS order (weight,
   // systolic, diastolic, pulse) filtered by the selected set.
@@ -1324,61 +1876,20 @@ export default function HealthAnalytics({ data, on }: Props) {
           ))}
         </Animated.View>
 
-        {/* the reference's "Top products" section — demo content, NOT
-            data-bound (stage decision) */}
-        <Animated.View
-          entering={FadeInDown.delay(350).duration(420)}
-          style={{
-            marginTop: 12,
-            borderRadius: 24,
-            paddingHorizontal: 18,
-            paddingTop: 16,
-            paddingBottom: 6,
-            backgroundColor: pal.card,
-          }}
-        >
-          <View
-            style={{
-              flexDirection: "row",
-              justifyContent: "space-between",
-              alignItems: "center",
-              marginBottom: 4,
-            }}
-          >
-            <RNText
-              style={{
-                fontSize: 17,
-                fontWeight: "700",
-                letterSpacing: -0.3,
-                color: pal.fg,
-              }}
-            >
-              {t("charts_top_products")}
-            </RNText>
-            <GPressable
-              accessibilityLabel={t("charts_see_all_a11y")}
-              hitSlop={8}
-              // decorative — the reference's "See all", unwired (stage decision)
-              onPress={() => undefined}
-            >
-              <RNText style={{ fontSize: 14, fontWeight: "600", color: pal.accent }}>
-                {t("charts_see_all")}
-              </RNText>
-            </GPressable>
-          </View>
-          {DEMO_PRODUCTS.map((p, i) => (
-            <View
-              key={p.name}
-              style={
-                i
-                  ? { borderTopWidth: 1, borderTopColor: pal.gridLine }
-                  : undefined
-              }
-            >
-              <DemoProductRow product={p} index={i} pal={pal} />
-            </View>
-          ))}
-        </Animated.View>
+        {/* stage 0026: the REAL period summary (replaces the reference's
+            demo "Top products" section) — weight / BP / pulse rows +
+            the editable goal / norm lines. */}
+        <SummaryCard
+          data={d}
+          period={period}
+          goals={g}
+          editing={editingGoal}
+          onEdit={(kind) => setEditingGoal(kind)}
+          onCancelEdit={() => setEditingGoal(null)}
+          onSaveGoals={handleSaveGoals}
+          pal={pal}
+          fmt={fmt}
+        />
       </ScrollView>
     </View>
   );

@@ -18,6 +18,7 @@ export const {
   foods,
   meds,
   healthEntries,
+  userGoals,
 } = core;
 export { outbox };
 

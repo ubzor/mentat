@@ -554,7 +554,7 @@ export default function SignUpScreen({ data = SAMPLE, on = {}, header, chrome = 
       <ScrollView
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
-        contentContainerClassName="grow px-[24px]" contentContainerStyle={{ paddingTop: insets.top + 8, paddingBottom: insets.bottom + 16 }}
+        contentContainerClassName="grow px-[24px]" contentContainerStyle={{ paddingTop: insets.top + 20, paddingBottom: insets.bottom + 16 }}
       >
         {/* Top bar: back on the left, a compact brand mark on the right */}
         <Animated.View entering={enter(0)} style={{ height: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
@@ -563,19 +563,7 @@ export default function SignUpScreen({ data = SAMPLE, on = {}, header, chrome = 
               <ChevronLeft size={22} color={c.fg} strokeWidth={2.2} style={{ marginLeft: -2 }} />
             </View>
           </Tap>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-            <View
-              role="img"
-              aria-label="App logo"
-              className="w-[36px] h-[36px] rounded-[12px] items-center justify-center shadow-[0px_6px_12px_rgba(0,0,0,0.4)] border-t" style={{ backgroundColor: ACCENT, shadowColor: ACCENT, borderTopColor: tint(ON_ACCENT, 0.35) }}
-            >
-              {/* app mark */}
-              <Svg width={17} height={17} viewBox="0 0 24 24">
-                <Path fill={ON_ACCENT} d="M4 4h7v7H4zM13 4h7v7h-4l-3-3zM4 13h3l4 4v3H4zM13 13h7v7h-7z" />
-              </Svg>
-            </View>
-            {header}
-          </View>
+          {header}
         </Animated.View>
 
         <Animated.View entering={enter(1)} style={{ marginTop: 20 }}>

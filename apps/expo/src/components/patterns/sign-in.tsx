@@ -343,17 +343,7 @@ export default function SignInScreen({ data = SAMPLE, on = {}, chrome = {} }: Pr
         keyboardShouldPersistTaps="handled"
         contentContainerClassName="grow px-[24px]" contentContainerStyle={{ paddingTop: insets.top + 56, paddingBottom: insets.bottom + 24 }}
       >
-        {/* Brand */}
-        <Animated.View entering={enter(0)} style={{ alignItems: 'flex-start' }}>
-          <View className="w-[56px] h-[56px] rounded-[18px] items-center justify-center shadow-[0px_10px_20px_rgba(0,0,0,0.45)] border-t" style={{ backgroundColor: ACCENT, shadowColor: ACCENT, borderTopColor: tint(ON_ACCENT, 0.35) }}>
-            {/* app mark */}
-            <Svg width={26} height={26} viewBox="0 0 24 24">
-              <Path fill={ON_ACCENT} d="M4 4h7v7H4zM13 4h7v7h-4l-3-3zM4 13h3l4 4v3H4zM13 13h7v7h-7z" />
-            </Svg>
-          </View>
-        </Animated.View>
-
-        <Animated.View entering={enter(1)} style={{ marginTop: 28 }}>
+        <Animated.View entering={enter(0)}>
           <Text className="text-[34px] font-bold tracking-[-1px] text-foreground">{t('login_title')}</Text>
           <Text className="mt-[8px] text-[16px] leading-[23px] text-[#737373] dark:text-[#A3A3A3]">
             {t('tagline')}
@@ -361,7 +351,7 @@ export default function SignInScreen({ data = SAMPLE, on = {}, chrome = {} }: Pr
         </Animated.View>
 
         {/* Form */}
-        <Animated.View entering={enter(2)} style={[{ marginTop: 32, gap: 14 }, shakeStyle]}>
+        <Animated.View entering={enter(1)} style={[{ marginTop: 32, gap: 14 }, shakeStyle]}>
           <Field
             label={t('email')}
             value={email}
@@ -405,18 +395,18 @@ export default function SignInScreen({ data = SAMPLE, on = {}, chrome = {} }: Pr
           </Pressable>
         </Animated.View>
 
-        <Animated.View entering={enter(3)} style={{ marginTop: 22 }}>
+        <Animated.View entering={enter(2)} style={{ marginTop: 22 }}>
           <SubmitButton status={status} onPress={submit} />
         </Animated.View>
 
         {/* Alternatives (placeholders — the app has no OAuth backend yet) */}
-        <Animated.View entering={enter(4)} style={{ marginTop: 28, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+        <Animated.View entering={enter(3)} style={{ marginTop: 28, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
           <View className="flex-1 h-px bg-border" />
           <Text className="text-[13px] text-muted-foreground">{t('or_continue')}</Text>
           <View className="flex-1 h-px bg-border" />
         </Animated.View>
 
-        <Animated.View entering={enter(5)} style={{ marginTop: 20, flexDirection: 'row', gap: 12 }}>
+        <Animated.View entering={enter(4)} style={{ marginTop: 20, flexDirection: 'row', gap: 12 }}>
           <SocialButton label="Continue with Apple" onPress={comingSoon}>
             <AppleLogo color={c.fg} />
             <Text className="text-[15px] font-semibold text-foreground">Apple</Text>
@@ -429,7 +419,7 @@ export default function SignInScreen({ data = SAMPLE, on = {}, chrome = {} }: Pr
           </SocialButton>
         </Animated.View>
 
-        <Animated.View entering={enter(6)}>
+        <Animated.View entering={enter(5)}>
           <Pressable
             role="button"
             aria-label={t('use_passkey')}
@@ -443,7 +433,7 @@ export default function SignInScreen({ data = SAMPLE, on = {}, chrome = {} }: Pr
 
         <View className="flex-1 min-h-[24px]" />
 
-        <Animated.View entering={enter(7)} style={{ gap: 10 }}>
+        <Animated.View entering={enter(6)} style={{ gap: 10 }}>
           <View style={{ flexDirection: 'row', justifyContent: 'center', gap: 5 }}>
             <Text className="text-[15px] text-muted-foreground">{t('no_account')}</Text>
             <Pressable role="link" aria-label={t('register')} onPress={() => on.signUp?.()} testID="signUp">

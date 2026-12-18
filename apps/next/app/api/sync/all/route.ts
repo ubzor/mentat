@@ -1,5 +1,13 @@
 import { eq } from "drizzle-orm";
-import { foodEntries, foods, healthEntries, meds, moneyEntries, tasks } from "@mentat/db";
+import {
+  foodEntries,
+  foods,
+  healthEntries,
+  meds,
+  moneyEntries,
+  tasks,
+  userGoals,
+} from "@mentat/db";
 import { getAuthedUser } from "@/lib/auth";
 import { db } from "@/lib/db";
 
@@ -34,6 +42,12 @@ export async function GET(req: Request) {
       .select()
       .from(healthEntries)
       .where(eq(healthEntries.userId, user.id))
+      .all(),
+    // Stage 0026 — the user's goals row (0 or 1 rows).
+    goals: await d
+      .select()
+      .from(userGoals)
+      .where(eq(userGoals.userId, user.id))
       .all(),
   };
   return Response.json(data);

@@ -284,6 +284,51 @@ export const foods = sqliteTable(
   ],
 );
 
+/**
+ * The user's personal targets (stage 0026): ONE row per user (user_id
+ * UNIQUE) with the goal weight and the "undesirable above" limits for
+ * BP / resting pulse. The Health summary card (stage-0026 revision of
+ * the Health-charts page) compares the period's MEAN against the
+ * limits; the weight row shows the distance to the goal.
+ *
+ * Created lazily by the app on the first goal edit — there is no
+ * phantom row until the user actually saves something. NULL
+ * `targetWeightKg` = "no weight goal set yet" (the UI offers to set
+ * it); the BP/pulse limits carry clinical-ish schema defaults so the
+ * status works out of the box on a pre-seeded row.
+ *
+ * `kcalMax` is seeded now (default 2100 — the value the Food charts'
+ * dashed limit line draws from the hardcoded `GOAL_KCAL`) so the
+ * dynamic kcal-target stage later needs no extra migration; nothing
+ * reads the column in this stage.
+ */
+export const userGoals = sqliteTable(
+  "user_goals",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .unique()
+      .references(() => users.id, { onDelete: "cascade" }),
+    /** kg, NULL = the user has not set a weight goal yet */
+    targetWeightKg: real("target_weight_kg"),
+    /** the upper "still normal" systolic bound, mmHg */
+    bpSysMax: integer("bp_sys_max").notNull().default(130),
+    /** the upper "still normal" diastolic bound, mmHg */
+    bpDiaMax: integer("bp_dia_max").notNull().default(85),
+    /** the upper "still normal" resting pulse, bpm */
+    pulseMax: integer("pulse_max").notNull().default(80),
+    /** the daily kcal limit for the Food charts (default 2100) */
+    kcalMax: integer("kcal_max").notNull().default(2100),
+    createdAt: text("created_at")
+      .notNull()
+      .default(now),
+    updatedAt: text("updated_at")
+      .notNull()
+      .default(now),
+  },
+);
+
 export const passwordResets = sqliteTable(
   "password_resets",
   {
@@ -316,6 +361,8 @@ export type FoodEntry = typeof foodEntries.$inferSelect;
 export type NewFoodEntry = typeof foodEntries.$inferInsert;
 export type Food = typeof foods.$inferSelect;
 export type NewFood = typeof foods.$inferInsert;
+export type UserGoals = typeof userGoals.$inferSelect;
+export type NewUserGoals = typeof userGoals.$inferInsert;
 export type Med = typeof meds.$inferSelect;
 export type NewMed = typeof meds.$inferInsert;
 export type HealthEntry = typeof healthEntries.$inferSelect;

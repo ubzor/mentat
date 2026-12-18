@@ -48,7 +48,8 @@ export function AuthControls() {
  * AuthControls pinned to the top-right corner under the status bar. For
  * screens that reserve top padding (sign-in, forgot-password) this overlay
  * never covers pattern content; for sign-up the controls go through its
- * `header` prop instead (its top bar has no free corner).
+ * `header` prop instead (its top bar has no free corner). Stage 0026
+ * (user request): a bit of breathing room below the status bar (+12).
  */
 export function AuthHeader() {
   const insets = useSafeAreaInsets();
@@ -56,7 +57,7 @@ export function AuthHeader() {
     <View
       pointerEvents="box-none"
       className="absolute top-0 left-0 right-0"
-      style={{ paddingTop: insets.top }}
+      style={{ paddingTop: insets.top + 12 }}
     >
       <View className="flex-row justify-end px-4">
         <AuthControls />

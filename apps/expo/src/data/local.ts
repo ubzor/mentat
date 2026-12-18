@@ -9,6 +9,7 @@ import {
   moneyEntries,
   outbox,
   tasks,
+  userGoals,
 } from "@/db/schema-client";
 import type {
   Food,
@@ -17,6 +18,7 @@ import type {
   Med,
   MoneyEntry,
   Task,
+  UserGoals,
 } from "@mentat/db";
 
 /**
@@ -32,7 +34,8 @@ export type TableName =
   | "food"
   | "foods"
   | "meds"
-  | "health";
+  | "health"
+  | "goals";
 
 function queueOp(
   table: TableName,
@@ -738,4 +741,71 @@ export function deleteHealth(userId: string, id: string): void {
     .where(and(eq(healthEntries.id, id), eq(healthEntries.userId, userId)))
     .run();
   queueOp("health", "delete", id);
+}
+
+// ── User goals (stage 0026) ───────────────────────────────────────────────
+//
+// ONE row per user: the goal weight + the "undesirable above" limits for
+// BP / resting pulse (+ kcalMax, seeded now for the future dynamic kcal
+// target of the Food charts — nothing reads it in this stage). The row
+// is created LAZILY on the first saved edit — `getGoals` returns null
+// until then and the UI falls back to the schema defaults (130/85/80),
+// so no user gets a phantom goals row just by opening the page.
+
+/** The user's goals row, or null when never saved (UI uses the defaults). */
+export function getGoals(userId: string): UserGoals | null {
+  const d = getDb();
+  return (
+    d.select().from(userGoals).where(eq(userGoals.userId, userId)).get() ?? null
+  );
+}
+
+export type GoalsPatch = Partial<
+  Pick<
+    UserGoals,
+    "targetWeightKg" | "bpSysMax" | "bpDiaMax" | "pulseMax" | "kcalMax"
+  >
+>;
+
+/**
+ * Create-or-update the user's goals row from the Health summary card's
+ * inline edit (user intent — the GIVEN fields overwrite the stored
+ * ones; omitted fields keep their current value, or the schema default
+ * when the row is created by this call).
+ */
+export function saveGoals(userId: string, patch: GoalsPatch): UserGoals {
+  const d = getDb();
+  const now = nowIso();
+  const existing = d
+    .select()
+    .from(userGoals)
+    .where(eq(userGoals.userId, userId))
+    .get();
+  if (existing) {
+    const rows = d
+      .update(userGoals)
+      .set({ ...patch, updatedAt: now })
+      .where(eq(userGoals.id, existing.id))
+      .returning()
+      .all();
+    const row = rows[0] as UserGoals;
+    queueOp("goals", "upsert", row.id, row);
+    return row;
+  }
+  const row: UserGoals = {
+    id: newId(),
+    userId,
+    targetWeightKg: patch.targetWeightKg ?? null,
+    // Omitted limit fields fall back to the same constants the schema
+    // defaults carry (130 / 85 / 80 / 2100).
+    bpSysMax: patch.bpSysMax ?? 130,
+    bpDiaMax: patch.bpDiaMax ?? 85,
+    pulseMax: patch.pulseMax ?? 80,
+    kcalMax: patch.kcalMax ?? 2100,
+    createdAt: now,
+    updatedAt: now,
+  };
+  d.insert(userGoals).values(row).run();
+  queueOp("goals", "upsert", row.id, row);
+  return row;
 }

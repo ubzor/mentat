@@ -31,5 +31,9 @@ export const migrations = [
   {
     "id": "0007_wet_kabuki",
     "sql": "PRAGMA foreign_keys=OFF;--> statement-breakpoint\nCREATE TABLE `__new_users` (\n\t`id` text PRIMARY KEY NOT NULL,\n\t`email` text NOT NULL,\n\t`password_hash` text,\n\t`name` text NOT NULL,\n\t`locale` text DEFAULT 'ru' NOT NULL,\n\t`google_sub` text,\n\t`created_at` text DEFAULT (datetime('now')) NOT NULL\n);\n--> statement-breakpoint\nINSERT INTO `__new_users`(\"id\", \"email\", \"password_hash\", \"name\", \"locale\", \"created_at\") SELECT \"id\", \"email\", \"password_hash\", \"name\", \"locale\", \"created_at\" FROM `users`;--> statement-breakpoint\nDROP TABLE `users`;--> statement-breakpoint\nALTER TABLE `__new_users` RENAME TO `users`;--> statement-breakpoint\nPRAGMA foreign_keys=ON;--> statement-breakpoint\nCREATE UNIQUE INDEX `users_email_unique` ON `users` (`email`);--> statement-breakpoint\nCREATE UNIQUE INDEX `users_google_sub_unique` ON `users` (`google_sub`);"
+  },
+  {
+    "id": "0008_typical_shiva",
+    "sql": "CREATE TABLE `user_goals` (\n\t`id` text PRIMARY KEY NOT NULL,\n\t`user_id` text NOT NULL,\n\t`target_weight_kg` real,\n\t`bp_sys_max` integer DEFAULT 130 NOT NULL,\n\t`bp_dia_max` integer DEFAULT 85 NOT NULL,\n\t`pulse_max` integer DEFAULT 80 NOT NULL,\n\t`kcal_max` integer DEFAULT 2100 NOT NULL,\n\t`created_at` text DEFAULT (datetime('now')) NOT NULL,\n\t`updated_at` text DEFAULT (datetime('now')) NOT NULL,\n\tFOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE cascade\n);\n--> statement-breakpoint\nCREATE UNIQUE INDEX `user_goals_user_id_unique` ON `user_goals` (`user_id`);"
   }
 ] as const;

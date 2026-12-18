@@ -7,10 +7,19 @@ import {
   meds,
   moneyEntries,
   tasks,
+  userGoals,
 } from "@mentat/db";
 import { getAuthedUser } from "@/lib/auth";
 import { db } from "@/lib/db";
-import type { Food, FoodEntry, HealthEntry, Med, MoneyEntry, Task } from "@mentat/db";
+import type {
+  Food,
+  FoodEntry,
+  HealthEntry,
+  Med,
+  MoneyEntry,
+  Task,
+  UserGoals,
+} from "@mentat/db";
 
 export const runtime = "nodejs";
 
@@ -102,6 +111,19 @@ const healthRow = z.object({
   updatedAt: z.string(),
 });
 
+/** Stage 0026 — the user's goals row (one per user, edit-only, no deletes from the UI). */
+const goalRow = z.object({
+  id: z.string(),
+  userId: z.string(),
+  targetWeightKg: z.number().nullable(),
+  bpSysMax: z.number().int(),
+  bpDiaMax: z.number().int(),
+  pulseMax: z.number().int(),
+  kcalMax: z.number().int(),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+});
+
 const Body = z.object({
   upserts: z
     .object({
@@ -113,8 +135,18 @@ const Body = z.object({
       foods: z.array(foodRefRow).default([]),
       meds: z.array(medRow).default([]),
       health: z.array(healthRow).default([]),
+      // stage-0026: the goals row (same pre-feature-client defaulting)
+      goals: z.array(goalRow).default([]),
     })
-    .default({ tasks: [], money: [], food: [], foods: [], meds: [], health: [] }),
+    .default({
+      tasks: [],
+      money: [],
+      food: [],
+      foods: [],
+      meds: [],
+      health: [],
+      goals: [],
+    }),
   deletes: z
     .object({
       tasks: z.array(z.string()).default([]),
@@ -123,8 +155,17 @@ const Body = z.object({
       foods: z.array(z.string()).default([]),
       meds: z.array(z.string()).default([]),
       health: z.array(z.string()).default([]),
+      goals: z.array(z.string()).default([]),
     })
-    .default({ tasks: [], money: [], food: [], foods: [], meds: [], health: [] }),
+    .default({
+      tasks: [],
+      money: [],
+      food: [],
+      foods: [],
+      meds: [],
+      health: [],
+      goals: [],
+    }),
 });
 
 /**
@@ -153,6 +194,7 @@ export async function PUT(req: Request) {
     foods: 0,
     meds: 0,
     health: 0,
+    goals: 0,
     deleted: 0,
   };
 
@@ -245,6 +287,25 @@ export async function PUT(req: Request) {
     }
     applied.health++;
   }
+  // Stage 0026 — the goals row (same LWW-by-updatedAt semantics).
+  for (const row of upserts.goals) {
+    if (row.userId !== user.id) continue;
+    const existing = await d
+      .select()
+      .from(userGoals)
+      .where(eq(userGoals.id, row.id))
+      .get();
+    if (!existing) {
+      await d.insert(userGoals).values(row as UserGoals).run();
+    } else if (existing.updatedAt <= row.updatedAt) {
+      await d
+        .update(userGoals)
+        .set(row as UserGoals)
+        .where(eq(userGoals.id, row.id))
+        .run();
+    }
+    applied.goals++;
+  }
 
   if (deletes.tasks.length) {
     const res = await d
@@ -294,6 +355,14 @@ export async function PUT(req: Request) {
       .where(
         and(inArray(healthEntries.id, deletes.health), eq(healthEntries.userId, user.id)),
       )
+      .returning()
+      .all();
+    applied.deleted += res.length;
+  }
+  if (deletes.goals.length) {
+    const res = await d
+      .delete(userGoals)
+      .where(and(inArray(userGoals.id, deletes.goals), eq(userGoals.userId, user.id)))
       .returning()
       .all();
     applied.deleted += res.length;

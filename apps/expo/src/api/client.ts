@@ -7,6 +7,7 @@ import type {
   Med,
   MoneyEntry,
   Task,
+  UserGoals,
   User,
 } from "@mentat/db";
 
@@ -30,6 +31,8 @@ export interface SyncData {
   foods: Food[];
   meds: Med[];
   health: HealthEntry[];
+  /** Stage 0026 — the user's goals row (0 or 1 rows). */
+  goals: UserGoals[];
 }
 
 export interface SyncPayload {
@@ -40,6 +43,7 @@ export interface SyncPayload {
     foods: Food[];
     meds: Med[];
     health: HealthEntry[];
+    goals: UserGoals[];
   };
   deletes: {
     tasks: string[];
@@ -48,6 +52,7 @@ export interface SyncPayload {
     foods: string[];
     meds: string[];
     health: string[];
+    goals: string[];
   };
 }
 
