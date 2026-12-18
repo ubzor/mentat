@@ -12,6 +12,12 @@
  * Values here affect FUTURE entries only — past food_entries rows are
  * snapshots of what was calculated at log time (stage decision).
  *
+ * Stage 0024 additions: a search field below the header (live
+ * case-insensitive name-substring filter, X-inside-the-field clears it,
+ * a distinct "no matches" state) and case-insensitive alphabetical
+ * ordering (done in `listFoods()`, not here — SQLite's BINARY collation
+ * put uppercase names before lowercase).
+ *
  * Visual language: the Food tab's olive identity (the same palette
  * nutrition-log.tsx ships) so the page reads as part of the same tab.
  */
@@ -20,6 +26,7 @@ import {
   GButtonText,
   GInput,
   GInputField,
+  GInputSlot,
   GPressable,
   GToast,
   GToastTitle,
@@ -36,7 +43,7 @@ import {
   View,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { ArrowLeft, Plus, Trash2 } from "lucide-react-native";
+import { ArrowLeft, Plus, Search, Trash2, X } from "lucide-react-native";
 
 // ─── Palette (the Food tab's olive identity — nutrition-log's values) ────
 
@@ -388,6 +395,18 @@ export default function FoodLibraryPattern({ rows = [], on = {} }: Props) {
   /** The row id currently expanded into the edit form; "new" = manual add. */
   const [expandedId, setExpandedId] = useState<string | null>(null);
 
+  // Stage 0024: the search field's text — a live, case-insensitive
+  // substring filter on the name. The list comes pre-sorted from
+  // `listFoods()` (case-insensitive alphabetical), so filtering keeps
+  // the order.
+  const [query, setQuery] = useState("");
+
+  const visibleRows = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return rows;
+    return rows.filter((r) => r.name.toLowerCase().includes(q));
+  }, [rows, query]);
+
   const notify = useCallback(
     (node: React.ReactNode, duration = 2600) => {
       toast.show({ placement: "top", render: () => node, duration });
@@ -494,6 +513,43 @@ export default function FoodLibraryPattern({ rows = [], on = {} }: Props) {
             </GPressable>
           </View>
 
+          {/* stage 0024: search — a live case-insensitive substring
+              filter on the name; the X inside the field on the right
+              clears it (user decision: inside the field, not beside) */}
+          <GInput
+            className="h-[44px] rounded-[14px] px-[12px]"
+            style={{
+              backgroundColor: pal.card,
+              borderWidth: 1,
+              borderColor: pal.hairline,
+            }}
+          >
+            <GInputSlot>
+              <Search size={16} color={pal.muted} />
+            </GInputSlot>
+            <GInputField
+              style={{ color: pal.strong }}
+              placeholder={t("foods_search_ph")}
+              placeholderTextColor={pal.faint}
+              accessibilityLabel={t("foods_search_ph")}
+              autoCapitalize="none"
+              value={query}
+              onChangeText={setQuery}
+            />
+            {query.length > 0 ? (
+              <GInputSlot>
+                <GPressable
+                  onPress={() => setQuery("")}
+                  accessibilityLabel={t("foods_search_clear")}
+                  className="items-center justify-center rounded-full"
+                  style={{ width: 22, height: 22 }}
+                >
+                  <X size={14} color={pal.muted} strokeWidth={2.4} />
+                </GPressable>
+              </GInputSlot>
+            ) : null}
+          </GInput>
+
           {/* manual-add form (the header's "+") */}
           {expandedId === "new" ? (
             <View
@@ -509,6 +565,37 @@ export default function FoodLibraryPattern({ rows = [], on = {} }: Props) {
                 row={null}
                 onSave={handleSave}
               />
+            </View>
+          ) : null}
+
+          {/* stage 0024: the search matched nothing (the library itself
+              is NOT empty — that state is below) */}
+          {rows.length > 0 && visibleRows.length === 0 && expandedId !== "new" ? (
+            <View
+              className="items-center rounded-2xl"
+              style={{
+                backgroundColor: pal.card,
+                borderWidth: 1,
+                borderColor: pal.hairline,
+                padding: 28,
+                marginTop: 8,
+              }}
+            >
+              <RNText
+                style={{ color: pal.strong, fontSize: 15, fontWeight: "700" }}
+              >
+                {t("foods_search_empty")}
+              </RNText>
+              <RNText
+                style={{
+                  color: pal.muted,
+                  fontSize: 13,
+                  marginTop: 6,
+                  textAlign: "center",
+                }}
+              >
+                {t("foods_search_empty_hint")}
+              </RNText>
             </View>
           ) : null}
 
@@ -541,7 +628,7 @@ export default function FoodLibraryPattern({ rows = [], on = {} }: Props) {
             </View>
           ) : null}
 
-          {rows.map((row) =>
+          {visibleRows.map((row) =>
             expandedId === row.id ? (
               <View
                 key={row.id}

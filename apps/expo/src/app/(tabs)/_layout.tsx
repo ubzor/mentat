@@ -135,9 +135,24 @@ function MentatTabBar({ state, descriptors, navigateToTab, insets }: BottomTabBa
     segments[segments.length - 2] === "health" &&
     segments[segments.length - 1] === "charts";
 
+  // Stage 0024: the same mechanism for the Food tab, whose nested Stack
+  // (stage 0021) can hold EITHER sub-screen above its index:
+  // `food/foods` ("Мои продукты") or `food/charts` (the stage-0024
+  // charts page). Tapping «Еда» while one of them is open dismisses it
+  // back to the food log (the tab's index screen).
+  const onFoodSubPage =
+    segments.length >= 2 &&
+    segments[segments.length - 2] === "food" &&
+    (segments[segments.length - 1] === "foods" ||
+      segments[segments.length - 1] === "charts");
+
   const onTabPress = (routeName: string, routeKey: string, isFocused: boolean) => {
     if (isFocused && routeName === "health" && onHealthCharts) {
       router.dismissTo("/health");
+      return;
+    }
+    if (isFocused && routeName === "food" && onFoodSubPage) {
+      router.dismissTo("/food");
       return;
     }
     navigateToTab(routeKey);

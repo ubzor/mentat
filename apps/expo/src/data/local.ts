@@ -289,12 +289,21 @@ export function foodNameKey(name: string): string {
 
 export function listFoods(userId: string): Food[] {
   const d = getDb();
-  return d
+  const rows = d
     .select()
     .from(foods)
     .where(eq(foods.userId, userId))
     .orderBy(asc(foods.name))
     .all();
+  // Stage 0024: SQLite orders by BYTES (BINARY collation) — uppercase
+  // names sort before their lowercase spellings, so the user's list
+  // looked non-alphabetical ("Гречка" before "арбуз"…). `COLLATE NOCASE`
+  // would not help: it only knows ASCII, not Cyrillic case pairs. Fix
+  // in JS instead: case-insensitive comparison; the SQL order remains
+  // the stable tie-break for byte-identical names (sort is stable).
+  return rows.sort((a, b) =>
+    a.name.localeCompare(b.name, undefined, { sensitivity: "base" }),
+  );
 }
 
 /**

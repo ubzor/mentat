@@ -77,6 +77,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import {
   Apple,
   BookOpen,
+  ChartLine,
   Coffee,
   Cookie,
   Fish,
@@ -215,7 +216,7 @@ export interface FoodLogEntry {
   /**
    * Optimistic row (stage 0008): added this session, still awaiting the AI
    * estimate. kcal/p/c/f are 0 placeholders — the row shows a spinner and
-   * "P – C – F –" until `onAdd` resolves. Never persisted.
+   * "Б – Ж – У –" until `onAdd` resolves. Never persisted.
    */
   pending?: boolean;
 }
@@ -257,8 +258,12 @@ export function buildWeek(now: Date = new Date()): DayData[] {
   return days;
 }
 
-const GOAL_KCAL = 2100;
-const GOALS = { p: 120, c: 230, f: 70 };
+/** Daily kcal budget ("наш максимум за день", stage 0024 wording). Exported
+ *  so the Food charts page draws its dashed limit line at the same value. */
+export const GOAL_KCAL = 2100;
+/** Daily macro goals in grams. Exported for the Food charts page's dashed
+ *  goal lines (stage 0024). */
+export const GOALS = { p: 120, c: 230, f: 70 };
 
 // ─── Sample data (standalone dev mode: no `data`/`on` props) ────────────────
 
@@ -444,7 +449,7 @@ export type Actions = {
    * Manual add: name + grams. The implementation performs the server AI
    * estimate (async) and persists the entry when it resolves; reject on
    * failure. The pattern calls this WITHOUT awaiting (stage 0008
-   * optimistic add): it renders a pending row (spinner + "P – C – F –")
+   * optimistic add): it renders a pending row (spinner + "Б – Ж – У –")
    * immediately, closes the sheet right away, then removes the pending
    * row once the promise settles — success toast on resolve, error toast
    * on reject.
@@ -473,6 +478,13 @@ export type Actions = {
    * button is not rendered (sample mode keeps its pre-0021 header).
    */
   onOpenFoods?: () => void;
+  /**
+   * Stage 0024: the header's chart button (a ChartLine icon, left of the
+   * book) opens the Food charts page (kcal/day + macros/day with the
+   * dashed limit/goal lines, 7/30/90-day window). Absent → the button is
+   * not rendered (sample mode keeps its header as-is).
+   */
+  onOpenCharts?: () => void;
 };
 
 type Props = { data?: Data; on?: Actions };
@@ -695,7 +707,7 @@ export default function NutritionLogPattern({
       : days[selected];
   // stage 0008 (optimistic edit): a row under recomputation displays the
   // new title/grams IMMEDIATELY and switches to the pending rendering
-  // (spinner + "P – C – F –") until the estimate settles. Unlike pending
+  // (spinner + "Б – Ж – У –") until the estimate settles. Unlike pending
   // adds it can live on ANY day (edits happen on past days too), so it is
   // a transform of the selected day's entries rather than a merge. The
   // values are zeroed while unknown — the row contributes 0 to the day
@@ -797,8 +809,8 @@ export default function NutritionLogPattern({
   const handleAdd = useCallback(
     (food: { title: string; grams: number }) => {
       if (on.onAdd) {
-        // stage 0008 (optimistic add): the pending row (spinner + "P – C –
-        // F –") appears in the list IMMEDIATELY and the sheet closes
+        // stage 0008 (optimistic add): the pending row (spinner + "Б – Ж –
+        // У –") appears in the list IMMEDIATELY and the sheet closes
         // without waiting for the AI estimate. onAdd resolves in the
         // background (screen: estimate → persist → refetch); on settle the
         // pending row is removed and the toast fires — success on resolve,
@@ -855,7 +867,7 @@ export default function NutritionLogPattern({
       if (on.onUpdate) {
         // stage 0008 (optimistic edit): the row takes the new
         // title/grams IMMEDIATELY and switches its values to the pending
-        // rendering (spinner + "P – C – F –"); the form collapses without
+        // rendering (spinner + "Б – Ж – У –"); the form collapses without
         // waiting for anything. on.onUpdate settles in the background
         // (screen: re-estimate when the values are unknown → persist the
         // complete row → refetch); on settle the marker clears and the
@@ -1009,8 +1021,9 @@ export default function NutritionLogPattern({
           keyboardShouldPersistTaps="handled"
         >
           {/* header (stage 6: no profile circle; stage 0021: the
-              top-right book button opens the foods-library page) */}
-          <View className="flex-row items-end" style={{ marginTop: 4 }}>
+              top-right book button opens the foods-library page;
+              stage 0024: the chart button opens the Food charts page) */}
+          <View className="flex-row items-end" style={{ marginTop: 4, gap: 8 }}>
             <View className="flex-1">
               <RNText
                 style={{ color: pal.muted, fontSize: 13, fontWeight: "500" }}
@@ -1028,6 +1041,25 @@ export default function NutritionLogPattern({
                 {isToday ? t("today") : fmt.weekday(day.date)}
               </RNText>
             </View>
+            {on.onOpenCharts ? (
+              // Stage 0024: the same 32 dp chip idiom as the book next
+              // to it (the Health tab's ChartLine button, stage 0017).
+              <GPressable
+                onPress={() => on.onOpenCharts?.()}
+                accessibilityLabel={t("food_chart")}
+                className="items-center justify-center rounded-full"
+                style={{
+                  width: 32,
+                  height: 32,
+                  backgroundColor: pal.nested,
+                  borderWidth: 1,
+                  borderColor: pal.hairline,
+                  marginBottom: 5,
+                }}
+              >
+                <ChartLine size={16} color={pal.muted} strokeWidth={2.2} />
+              </GPressable>
+            ) : null}
             {on.onOpenFoods ? (
               // The Health tab's header-button idiom (stage 0017): a
               // 32 dp rounded chip with a 16 dp lucide icon.
@@ -1636,7 +1668,7 @@ function FoodRow({
  * The row's display line — round 5: the food tile is GONE, the TIME takes
  * its place (left column, highlighted in the brand/lime color — the user's
  * choice) and the GRAMS move out of the sub-line into their own right-hand
- * column before the kcal value. Title + macros (P/C/F) stay in the middle.
+ * column before the kcal value. Title + macros (Б/Ж/У) stay in the middle.
  * It is the header of every row (collapsed and expanded inline-editing), so
  * the two states never drift apart.
  */
@@ -1653,7 +1685,7 @@ function RowHeader({
 }) {
   const { t } = useLocale();
   // stage 0008: an optimistic row awaiting the AI estimate — the kcal slot
-  // shows a spinner and the macro sub-line shows dashes ("P – C – F –").
+  // shows a spinner and the macro sub-line shows dashes ("Б – Ж – У –").
   const pending = entry.pending === true;
   return (
     <View className="flex-row items-center w-full">
@@ -1686,15 +1718,15 @@ function RowHeader({
               fontWeight: "600",
             }}
           >
-            {pending ? "P –" : `P ${fmt.num1(entry.p)}`}
+            {pending ? "Б –" : `Б ${fmt.num1(entry.p)}`}
+          </RNText>
+          <RNText style={{ color: pal.fat, fontSize: 11.5, fontWeight: "600" }}>
+            {pending ? "Ж –" : `Ж ${fmt.num1(entry.f)}`}
           </RNText>
           <RNText
             style={{ color: pal.carbs, fontSize: 11.5, fontWeight: "600" }}
           >
-            {pending ? "C –" : `C ${fmt.num1(entry.c)}`}
-          </RNText>
-          <RNText style={{ color: pal.fat, fontSize: 11.5, fontWeight: "600" }}>
-            {pending ? "F –" : `F ${fmt.num1(entry.f)}`}
+            {pending ? "У –" : `У ${fmt.num1(entry.c)}`}
           </RNText>
         </View>
       </View>
@@ -2276,7 +2308,7 @@ function AddFoodSheet({
     query.trim().length > 0 && Number.isFinite(gramsNum) && gramsNum > 0;
 
   // stage 0008: submit is SYNCHRONOUS — the screen renders the optimistic
-  // pending row (spinner + "P – C – F –") immediately and the sheet closes
+  // pending row (spinner + "Б – Ж – У –") immediately and the sheet closes
   // without waiting for the AI estimate; onAdd's promise settles in the
   // background. So there is no busy state here, and the sheet no longer
   // shows the failure toast itself — failures surface on the screen (the

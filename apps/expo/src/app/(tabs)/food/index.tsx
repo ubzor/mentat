@@ -180,6 +180,11 @@ export default function FoodScreen() {
     // nested Stack — the bottom tab bar stays attached, and tapping the
     // «Еда» tab item or pressing Android back returns to this page.
     onOpenFoods: () => router.push("/food/foods"),
+
+    // Stage 0024: the header's ChartLine chip (left of the book) pushes
+    // the Food charts page (kcal/day + macros/day, dashed limit/goal
+    // lines, 7/30/90-day window) inside the same nested Stack.
+    onOpenCharts: () => router.push("/food/charts"),
   };
 
   return <NutritionLogPattern data={data} on={on} />;

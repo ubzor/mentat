@@ -176,6 +176,20 @@ export const translations: Record<Locale, Dict> = {
     foods_kcal_ph: "ккал",
     foods_saved: "Продукт сохранён",
     foods_deleted: "Продукт удалён",
+    // stage 0024: search on the "Мои продукты" page
+    foods_search_ph: "Поиск продукта…",
+    foods_search_clear: "Очистить поиск",
+    foods_search_empty: "Ничего не найдено",
+    foods_search_empty_hint: "Попробуйте другое название",
+    // stage 0024: the Food charts page
+    food_chart: "График",
+    food_charts_title: "Графики питания",
+    // stage 0025: the legend chips below the charts (the card titles/subs
+    // are gone — the chips carry what the lines show)
+    food_charts_legend_eaten: "Съеденные калории",
+    food_charts_legend_goal: "Целевой показатель",
+    food_charts_legend_goals: "Целевые показатели",
+    food_charts_select_series: "Выберите, что показывать",
     // transaction history (gluestack pattern, stage 5; real data, stage 14)
     money_activity: "Активность",
     money_back: "Назад",
@@ -674,6 +688,20 @@ export const translations: Record<Locale, Dict> = {
     foods_kcal_ph: "kcal",
     foods_saved: "Food saved",
     foods_deleted: "Food deleted",
+    // stage 0024: search on the "My foods" page
+    foods_search_ph: "Search foods…",
+    foods_search_clear: "Clear search",
+    foods_search_empty: "No matches",
+    foods_search_empty_hint: "Try a different name",
+    // stage 0024: the Food charts page
+    food_chart: "Chart",
+    food_charts_title: "Food charts",
+    // stage 0025: the legend chips below the charts (the card titles/subs
+    // are gone — the chips carry what the lines show)
+    food_charts_legend_eaten: "Calories eaten",
+    food_charts_legend_goal: "Target",
+    food_charts_legend_goals: "Targets",
+    food_charts_select_series: "Select what to show",
     // transaction history (gluestack pattern, stage 5; real data, stage 14)
     money_activity: "Activity",
     money_back: "Back",
