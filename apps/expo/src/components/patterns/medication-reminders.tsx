@@ -2525,13 +2525,26 @@ export default function HealthLogPattern({
   const prevWeightKg = weightBefore(days, dayIndex);
 
   // ── editability (the "late evening" rule) ────────────────────────────────
+  // stage-0027: a day is editable if it is the wall-clock today OR the
+  // window's last day — the page the UI labels «Сегодня». On a healthy
+  // engine the two are the same day (the stage-0018 anchor clamp keeps
+  // the window's last day from lagging the real local day), so the union
+  // changes nothing in normal operation. They DIVERGE when the JS
+  // engine's local-date interpretation drifts from the system clock
+  // overnight (the 2026-12-21 incident: the long-lived process read
+  // "2026-12-20" at render time while the system clock said Dec 21
+  // 12:10 MSK — the window/label said «Сегодня = 21» while
+  // localIso(new Date()) said 20, and the labeled "Сегодня" page
+  // rendered read-only). The union makes the page the UI labels
+  // «Сегодня» editable even in that state; past days stay read-only
+  // except the late-evening exception below.
   const now = new Date();
   const todayIso = localIso(now);
   const yesterdayIso = localIso(
     new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1),
   );
   const slotEditable = (d: HealthDay, slot: HealthSlot): boolean => {
-    if (d.iso === todayIso) return true;
+    if (d.iso === todayIso || d.iso === windowTodayIso) return true;
     if (
       lateEvening &&
       d.iso === yesterdayIso &&

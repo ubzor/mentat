@@ -55,11 +55,21 @@ export function useToday(): Date {
       });
     };
 
+    // stage-0027: the timer is one-shot — re-arm it after it fires.
+    // Previously only the AppState→active path re-armed, so a process
+    // that crossed midnight in the FOREGROUND (timer fired, the app
+    // never backgrounded afterwards) had no timer left for the
+    // following nights.
+    const onMidnight = () => {
+      sync();
+      schedule();
+    };
+
     const schedule = () => {
       if (timer !== undefined) clearTimeout(timer);
       const now = new Date();
       const nextMidnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
-      timer = setTimeout(sync, nextMidnight.getTime() - now.getTime() + 1000);
+      timer = setTimeout(onMidnight, nextMidnight.getTime() - now.getTime() + 1000);
     };
 
     schedule();

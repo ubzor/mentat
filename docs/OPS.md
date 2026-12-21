@@ -111,6 +111,14 @@
   SSR manifest, which crashes on a circular require between the nativewind
   (react-native-css) resolver and react-native-web. See stage 0002 log.
 - **Install:** `adb install -r <path-to-apk>` (adb in `~/Android/Sdk/platform-tools`)
+- **Provenance (stage-0027 convention):** record in every stage's `log.md`
+  at build/install time: the git HEAD (plus any uncommitted working-tree
+  changes being built), the APK SHA-256 (`sha256sum app-release.apk`) and
+  the JS bundle SHA-256
+  (`android/app/build/generated/assets/react/release/index.android.bundle`
+  — byte-identical to the copy inside the APK). The Dec-21 incident
+  investigation used exactly this (source-map `sourcesContent` diff proved
+  the installed JS == HEAD byte-for-byte); do not skip it.
 - **`EXPO_PUBLIC_SERVER_URL`** is baked into the JS bundle **at build time**:
   - real device → `http://<server LAN IP>:3000`
   - emulator → `http://10.0.2.2:3000` (the default; emulator-only address)
