@@ -6,6 +6,7 @@ import { AuthHeader } from "@/components/auth-header";
 import { GoogleSignInButton } from "@/components/google-button";
 import { useLocale } from "@/components/locale-provider";
 import { apiFetch, ApiError } from "@/lib/api";
+import { consumeGoogleNonce, extractNonceFromIdToken } from "@/lib/google-oauth";
 import type { SafeUser } from "@/lib/types";
 
 export default function LoginPage() {
@@ -44,14 +45,25 @@ export default function LoginPage() {
   // account pick Google redirects back to /login#id_token=<JWT> (or
   // /login#error=access_denied …). The fragment never reaches the server
   // over HTTP; strip it from the URL IMMEDIATELY so the token does not
-  // survive back-button / refresh, then finish the sign-in through the
-  // same endpoint as the mobile client.
+  // survive back-button / refresh, verify the nonce and finish the
+  // sign-in through the same endpoint as the mobile client.
   useEffect(() => {
     const hash = window.location.hash;
     window.history.replaceState({}, "", window.location.pathname);
     if (hash.startsWith("#id_token=")) {
       const idToken = new URLSearchParams(hash.slice(1)).get("id_token");
-      if (idToken) void googleSignIn(idToken);
+      if (idToken) {
+        // Google returns the nonce we sent in the ID token's `nonce` claim
+        // (nonce is REQUIRED for response_type=id_token). Verify it before
+        // POSTing — this also rejects a replayed/captured token.
+        const expected = consumeGoogleNonce();
+        const actual = extractNonceFromIdToken(idToken);
+        if (expected && actual && expected === actual) {
+          void googleSignIn(idToken);
+        } else {
+          setError(t("google_signin_failed"));
+        }
+      }
     } else if (hash.startsWith("#error=")) {
       setError(t("google_signin_failed"));
     }

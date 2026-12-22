@@ -148,7 +148,14 @@
   SSR and sets the real URL in `useEffect` after mount — the anchor is
   then created by the normal update path, which DOES set attributes. If
   you ever see "button click appends # and nothing else" again, that's
-  this trap.
+  this trap. NONCE REQUIRED (Google policy, hit in prod 2026-12-22):
+  requests with `response_type=id_token` MUST include a `nonce` parameter
+  — without it Google answers 400 invalid_request "Nonce required for
+  response_type id_token". The button generates a random nonce when it
+  renders (lib/google-oauth.ts), stores it in localStorage and sends it
+  in the authorization URL; Google returns it in the ID token's `nonce`
+  claim and the login page verifies it BEFORE POSTing the token (this
+  also rejects a replayed/captured token).
 - **Secrets in this file / shell commands:** note that the agent's
   execution layer redacts known secrets (values from `.env.local`) inside
   shell command strings — `curl` commands with `demo1234` inline literally
