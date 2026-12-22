@@ -9,7 +9,7 @@ import { apiFetch, ApiError } from "@/lib/api";
 import type { SafeUser } from "@/lib/types";
 
 export default function LoginPage() {
-  const { t, locale } = useLocale();
+  const { t } = useLocale();
   const router = useRouter();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -39,6 +39,25 @@ export default function LoginPage() {
       .then(() => router.replace("/"))
       .catch(() => {});
   }, [router]);
+
+  // Google implicit-flow return (revised stage 0023, 2026-12-22): after the
+  // account pick Google redirects back to /login#id_token=<JWT> (or
+  // /login#error=access_denied …). The fragment never reaches the server
+  // over HTTP; strip it from the URL IMMEDIATELY so the token does not
+  // survive back-button / refresh, then finish the sign-in through the
+  // same endpoint as the mobile client.
+  useEffect(() => {
+    const hash = window.location.hash;
+    window.history.replaceState({}, "", window.location.pathname);
+    if (hash.startsWith("#id_token=")) {
+      const idToken = new URLSearchParams(hash.slice(1)).get("id_token");
+      if (idToken) void googleSignIn(idToken);
+    } else if (hash.startsWith("#error=")) {
+      setError(t("google_signin_failed"));
+    }
+    // Mount-only: the fragment is consumed once, then gone from the URL.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const submit = async () => {
     setBusy(true);
@@ -100,8 +119,8 @@ export default function LoginPage() {
           <div className="auth-divider">
             <span>{t("or_continue")}</span>
           </div>
-          {/* Stage 0023 — Google sign-in (Google Identity Services). */}
-          <GoogleSignInButton onCredential={googleSignIn} locale={locale} />
+          {/* Stage 0023 (revised) — Google sign-in via implicit redirect. */}
+          <GoogleSignInButton />
           <div className="switch">
             {t("no_account")}{" "}
             <a href="/register">{t("register")}</a>

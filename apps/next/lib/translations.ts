@@ -26,6 +26,8 @@ export const translations: Record<Locale, Dict> = {
     invalid_body: "Неверные данные",
     password_min: "Пароль — минимум 6 символов",
     or_continue: "или продолжите с",
+    continue_with_google: "Продолжить с Google",
+    signup_with_google: "Зарегистрироваться с Google",
     google_signin_failed: "Не удалось войти через Google. Попробуйте ещё раз.",
     google_signin_unavailable:
       "Google-вход сейчас недоступен (сервер не настроен). Войдите по email.",
@@ -125,6 +127,8 @@ export const translations: Record<Locale, Dict> = {
     invalid_body: "Invalid data",
     password_min: "Password must be at least 6 characters",
     or_continue: "or continue with",
+    continue_with_google: "Continue with Google",
+    signup_with_google: "Sign up with Google",
     google_signin_failed: "Could not sign in with Google. Please try again.",
     google_signin_unavailable:
       "Google sign-in is not available right now (server not configured). Sign in with email.",

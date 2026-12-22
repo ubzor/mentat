@@ -8,31 +8,13 @@ import { useLocale } from "@/components/locale-provider";
 import { apiFetch, ApiError } from "@/lib/api";
 
 export default function RegisterPage() {
-  const { t, locale } = useLocale();
+  const { t } = useLocale();
   const router = useRouter();
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-
-  // Stage 0023 — Google sign-in on the register screen: the server either
-  // links the Google account to an existing email account or creates a
-  // new one (no password needed) — then sets the session cookie.
-  const googleSignIn = async (idToken: string) => {
-    setError(null);
-    try {
-      await apiFetch("/api/auth/google", {
-        method: "POST",
-        body: JSON.stringify({ idToken }),
-      });
-      router.replace("/");
-    } catch (err) {
-      const key =
-        err instanceof ApiError ? String((err.body as { error?: string })?.error) : "";
-      setError(t(key === "google_not_configured" ? "google_signin_unavailable" : "google_signin_failed"));
-    }
-  };
 
   const submit = async () => {
     setBusy(true);
@@ -106,7 +88,7 @@ export default function RegisterPage() {
             <span>{t("or_continue")}</span>
           </div>
           {/* Stage 0023 — Google sign-in (Google Identity Services). */}
-          <GoogleSignInButton onCredential={googleSignIn} text="signup_with" locale={locale} />
+          <GoogleSignInButton text="signup" />
           <div className="switch">
             {t("have_account")}{" "}
             <a href="/login">{t("login")}</a>

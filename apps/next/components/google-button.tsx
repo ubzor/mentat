@@ -1,123 +1,64 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useLocale } from "@/components/locale-provider";
+import { googleAuthRedirectUrl } from "@/lib/google-oauth";
 
 /**
- * Stage 0023 — "Continue with Google" for the web client.
+ * Stage 0023 (revised 2026-12-22) — "Continue with Google" for the web.
  *
- * Uses Google Identity Services (GIS): Google's own JS library renders
- * its official button (account picker + consent, locale-aware). After
- * the user picks an account, GIS hands us a signed ID token (JWT) whose
- * `aud` is the WEB OAuth client ID (`NEXT_PUBLIC_GOOGLE_CLIENT_ID_WEB`)
- * — we post it to POST /api/auth/google, which verifies it and issues
- * the Mentat session (cookie + token). Same endpoint the mobile client
- * uses, so one email = one account across all login methods.
+ * Originally the Google Identity Services official button (iframe + popup).
+ * The popup is blocked by the user's browsers (Firefox and Chrome), so the
+ * button now performs the classic implicit-flow REDIRECT: clicking it sends
+ * the whole page to accounts.google.com; after the account pick Google
+ * returns to /login#id_token=<JWT>, which the login page turns into a
+ * session (see lib/google-oauth.ts). No popup, no GIS script, no iframe —
+ * nothing for the browser to block.
  *
- * The GIS script is loaded lazily on first mount (once per page load —
- * the promise is cached). If the script can't load (offline, blocked),
- * the button simply doesn't appear — email/password still works.
+ * If NEXT_PUBLIC_GOOGLE_CLIENT_ID_WEB is unset the button is hidden and
+ * email/password remains the way in (same degradation rule as before).
  */
 
-declare global {
-  interface Window {
-    google?: {
-      accounts?: {
-        id?: {
-          initialize: (config: {
-            client_id: string;
-            callback: (response: { credential?: string }) => void;
-          }) => void;
-          renderButton: (
-            element: HTMLElement,
-            options: Record<string, unknown>,
-          ) => void;
-        };
-      };
-    };
-  }
-}
-
-let gsiLoadPromise: Promise<void> | null = null;
-
-/** Loads https://accounts.google.com/gsi/client once per page load. */
-function loadGsiClient(): Promise<void> {
-  if (window.google?.accounts?.id) return Promise.resolve();
-  if (gsiLoadPromise) return gsiLoadPromise;
-  gsiLoadPromise = new Promise((resolve, reject) => {
-    const script = document.createElement("script");
-    script.src = "https://accounts.google.com/gsi/client";
-    script.async = true;
-    script.onload = () => resolve();
-    script.onerror = () => {
-      gsiLoadPromise = null; // allow a retry on a later mount
-      reject(new Error("GIS script failed to load"));
-    };
-    document.head.appendChild(script);
-  });
-  return gsiLoadPromise;
+function GoogleLogo() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true">
+      <path
+        fill="#EA4335"
+        d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"
+      />
+      <path
+        fill="#4285F4"
+        d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"
+      />
+      <path
+        fill="#FBBC05"
+        d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"
+      />
+      <path
+        fill="#34A853"
+        d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"
+      />
+    </svg>
+  );
 }
 
 interface GoogleSignInButtonProps {
-  /** Called with the Google ID token (JWT) once an account is chosen. */
-  onCredential: (idToken: string) => void | Promise<void>;
-  /** Button caption variant: "continue_with" (login) / "signup_with" (register). */
-  text?: "continue_with" | "signup_with";
-  /** App locale — Google renders the caption accordingly. */
-  locale?: "ru" | "en";
+  /** Caption variant: "continue" (login) / "signup" (register). */
+  text?: "continue" | "signup";
 }
 
-export function GoogleSignInButton({
-  onCredential,
-  text = "continue_with",
-  locale = "en",
-}: GoogleSignInButtonProps) {
-  const containerRef = useRef<HTMLDivElement>(null);
-  // Keep the latest callback without re-running the (async) effect.
-  const onCredentialRef = useRef(onCredential);
-  onCredentialRef.current = onCredential;
+export function GoogleSignInButton({ text = "continue" }: GoogleSignInButtonProps) {
+  const { t } = useLocale();
   const clientId = process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID_WEB ?? "";
+  if (!clientId) return null; // not configured → email/password only
 
-  useEffect(() => {
-    if (!clientId) return; // not configured → no button
-
-    let cancelled = false;
-
-    void (async () => {
-      try {
-        await loadGsiClient();
-      } catch {
-        return; // offline / blocked → email+password remains the way in
-      }
-      const gsi = window.google?.accounts?.id;
-      if (!gsi || cancelled || !containerRef.current) return;
-
-      // Re-initialization is supported by GIS; the callback is replaced.
-      gsi.initialize({
-        client_id: clientId,
-        callback: (response) => {
-          if (response?.credential) {
-            void onCredentialRef.current(response.credential);
-          }
-        },
-      });
-      // GIS injects its own <div>/<button> markup into our container.
-      containerRef.current.innerHTML = "";
-      gsi.renderButton(containerRef.current, {
-        theme: "outline",
-        size: "large",
-        width: 332, // = auth-card inner width (380 - 2*24 padding)
-        text,
-        locale,
-      });
-    })();
-
-    return () => {
-      cancelled = true;
-      // Remove GIS markup on unmount so a remount (route change, locale
-      // switch) renders a fresh button instead of stacking.
-      if (containerRef.current) containerRef.current.innerHTML = "";
-    };
-  }, [clientId, text, locale]);
-
-  return <div ref={containerRef} className="google-btn-slot" />;
+  return (
+    <div className="google-btn-slot">
+      <a className="google-btn" href={googleAuthRedirectUrl()}>
+        <GoogleLogo />
+        <span>
+          {text === "signup" ? t("signup_with_google") : t("continue_with_google")}
+        </span>
+      </a>
+    </div>
+  );
 }

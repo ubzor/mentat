@@ -479,6 +479,30 @@ button.ghost:hover {
   min-height: 44px; /* keep the layout stable while the button loads */
 }
 
+/* Stage 0023 (revised) — implicit-redirect Google button. Mimics the GIS
+   "outline" button look (surface bg, hairline border, G logo + caption). */
+.google-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  width: 100%;
+  height: 44px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 500;
+  text-decoration: none;
+  cursor: pointer;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+.google-btn:hover {
+  border-color: var(--muted);
+  box-shadow: 0 1px 4px rgb(0 0 0 / 0.08);
+}
+
 .auth-forgot {
   display: flex;
   justify-content: flex-end;

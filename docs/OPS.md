@@ -77,7 +77,8 @@
 
 - **Host:** Vercel Hobby (free, non-commercial). Repo `github.com/ubzor/mentat`,
   Root Directory `apps/next` (pnpm workspaces install at the repo root),
-  region `fra1`. URL: `https://<fill-in-after-deploy>.vercel.app`
+  region `iad1` (Vercel default — the fra1 setting did not stick; fine,
+  iad1 ↔ Turso `aws-eu-west-1` ≈ 70 ms). URL: `https://mentat-kl34.vercel.app`
 - **DB:** Turso Free plan, database `mentat`, region `fra`.
   Client: `@libsql/client` with `TURSO_URL` (libsql://…) + `TURSO_AUTH_TOKEN`.
   Free tier: 5 GB storage / 10 M rows written per month — huge headroom.
@@ -85,7 +86,7 @@
   - `TURSO_URL`, `TURSO_AUTH_TOKEN`
   - `AI_BASE_URL=https://ai.tfl.su/v1`, `AI_API_KEY`, `AI_MODEL=qwen3.8-27b`
   - `ASR_API_BASE_URL=https://polza.ai/api/v1`, `ASR_API_KEY`, `ASR_MODEL=ai-sage/gigaam-v3`
-  - `WEB_BASE_URL=https://<production-url>` (password-reset links)
+  - `WEB_BASE_URL=https://mentat-kl34.vercel.app` (password-reset links)
   - `GOOGLE_CLIENT_ID_WEB`, `NEXT_PUBLIC_GOOGLE_CLIENT_ID_WEB`
   - NOT set: `DATABASE_FILE`, `DEMO_USER_*` (dev-only seed),
     `ASR_PUBLIC_URL`/`ASR_INTERNAL_URL` (dead local-streaming path).
@@ -103,8 +104,18 @@
   keep it out of the repo, delete after use.
 - **App → backend URL:** the Android app reads `EXPO_PUBLIC_SERVER_URL`
   at APK build time (default `http://10.0.2.2:3000`). Production APKs are
-  built with `EXPO_PUBLIC_SERVER_URL=https://<production-url>`.
+  built with `EXPO_PUBLIC_SERVER_URL=https://mentat-kl34.vercel.app`.
   The web UI is same-origin, so no client config is needed there.
+- **Keep-alive (Hobby cold-start mitigation, added 2026-12-22):** Vercel
+  Hobby intermittently fails to instantiate a cold function instance — the
+  request then queues ~212 s and dies WITHOUT any response (curl HTTP 000),
+  while functions with a warm instance answer in <3 s. Each Next.js route
+  handler is its OWN function, so warming one route warms nothing else.
+  `scripts/vercel-keepalive.sh` pings all 15 API paths every 180 s from this
+  box so no function ever scales to zero. Run detached (same pattern as the
+  dev stack): `setsid nohup bash scripts/vercel-keepalive.sh >/tmp/mentat-keepalive.log 2>&1 &`
+  Log: `/tmp/mentat-keepalive.log`. First-ever ping of a path takes 20–25 s
+  (instantiation); afterwards everything is <3 s.
 - **Known Vercel-Hobby limitations for this app:**
   - Function request-body limit **4.5 MB** — `POST /api/ai/transcribe`
     takes base64 WAV (~43 KB/s of audio) → recordings longer than ~2 min
@@ -112,6 +123,21 @@
   - Outbound email is still a console stub (`lib/email.ts`) — reset links
     are visible in Vercel function logs only. Real provider (Resend) later.
   - Function max duration 300 s — enough for the current LLM/ASR calls.
+- **Web Google login (revised 2026-12-22):** NOT the GIS iframe button
+  anymore — its popup is blocked by the user's browsers (Firefox AND
+  Chrome: "[GSI_LOGGER]: Failed to open popup window"), origin
+  registration included. Now the classic IMPLICIT flow: button click →
+  full-page redirect to `accounts.google.com/o/oauth2/v2/auth`
+  (`response_type=id_token`, `redirect_uri=<origin>/login`) → user picks
+  the account on Google's page → redirect back to `/login#id_token=<JWT>`
+  (the fragment never reaches the server over HTTP) → the login page
+  strips it from the URL and POSTs it to `/api/auth/google` (same endpoint
+  as mobile). Requires the origin in the WEB client's "Authorized
+  JavaScript origins" in Google Console (`https://mentat-kl34.vercel.app`
+  — added 2026-12-22). If Google answers `redirect_uri_mismatch`, also
+  register the full URL `https://mentat-kl34.vercel.app/login` under
+  "Authorized redirect URIs". Mobile (native Play Services sign-in) is
+  unaffected by this change.
 - **Secrets in this file / shell commands:** note that the agent's
   execution layer redacts known secrets (values from `.env.local`) inside
   shell command strings — `curl` commands with `demo1234` inline literally
@@ -169,6 +195,16 @@
 - **`EXPO_PUBLIC_SERVER_URL`** is baked into the JS bundle **at build time**:
   - real device → `http://<server LAN IP>:3000`
   - emulator → `http://10.0.2.2:3000` (the default; emulator-only address)
+  - production (2026-12-22) → `https://mentat-kl34.vercel.app`
+  - ⚠️ **Gradle UP-TO-DATE trap:** changed `EXPO_PUBLIC_*` env vars are NOT
+    task inputs, so a plain `./gradlew assembleRelease` after changing them
+    silently reuses the OLD JS bundle (`packageRelease UP-TO-DATE`, the APK
+    keeps the previous URL — observed during the Vercel migration: the build
+    "succeeded" in ~3 min with yesterday's APK). Fix: delete the bundle output
+    first — `rm app/build/generated/assets/react/release/index.android.bundle`
+    — then rebuild. Verify by extracting `assets/index.android.bundle` from
+    the APK (`unzip -p app-release.apk assets/index.android.bundle |
+    grep -c <new-url>`) — expect ≥1 hit for the new URL, 0 for the old one.
 - **Debug vs release builds:** `assembleDebug` produces a *dev client* — it does
   **not** contain the JS bundle and needs Metro running at runtime. For device
   testing always use the release APK.
