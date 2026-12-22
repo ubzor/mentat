@@ -35,13 +35,24 @@ const app = createApp();
 app.post("/", async (c) => {
   const audience = process.env.GOOGLE_CLIENT_ID_WEB;
   if (!audience) {
+    console.log("[google-auth][DEBUG] google_not_configured: GOOGLE_CLIENT_ID_WEB env var is UNSET");
     return c.json({ error: "google_not_configured" }, 503);
   }
   const raw = await c.req.json().catch(() => null);
   const parsed = Body.safeParse(raw);
   if (!parsed.success) {
+    console.log("[google-auth][DEBUG] invalid_body:", JSON.stringify(parsed.error.issues));
     return c.json({ error: "invalid_body", issues: parsed.error.issues }, 400);
   }
+  // TEMP DIAGNOSTICS (2026-12-22): web Google login bounced to /login in
+  // prod. These logs land in Vercel function logs and pin down which step
+  // fails. Remove once the issue is fixed.
+  console.log(
+    "[google-auth][DEBUG] POST received: id_token length",
+    parsed.data.idToken.length,
+    "| expected audience first 12 chars:",
+    audience.slice(0, 12) + "...",
+  );
 
   let payload;
   try {
@@ -51,7 +62,19 @@ app.post("/", async (c) => {
       audience,
     });
     payload = ticket.getPayload();
-  } catch {
+    console.log(
+      "[google-auth][DEBUG] token VERIFIED ok | sub:",
+      String(payload?.sub ?? "").slice(0, 12) + "...",
+      "| email:",
+      payload?.email,
+      "| token aud:",
+      payload?.aud,
+    );
+  } catch (e) {
+    console.log(
+      "[google-auth][DEBUG] verifyIdToken FAILED:",
+      e instanceof Error ? e.message : String(e),
+    );
     return c.json({ error: "google_invalid_token" }, 401);
   }
   const sub = typeof payload?.sub === "string" ? payload.sub : "";
@@ -60,6 +83,7 @@ app.post("/", async (c) => {
   const name = typeof payload?.name === "string" ? payload.name : "";
   const emailVerified = payload?.email_verified === true;
   if (!sub || !email) {
+    console.log("[google-auth][DEBUG] token payload missing sub/email");
     return c.json({ error: "google_invalid_token" }, 401);
   }
 
@@ -71,12 +95,14 @@ app.post("/", async (c) => {
     .from(users)
     .where(eq(users.googleSub, sub))
     .get();
+  console.log("[google-auth][DEBUG] step1: user found by googleSub:", !!user);
 
   // 2) Existing account with the same email → link it. Only when Google
   //    verified the email claim, so an unverified (spoofable) email can
   //    never hijack someone else's account.
   if (!user && emailVerified) {
     user = await d.select().from(users).where(eq(users.email, email)).get();
+    console.log("[google-auth][DEBUG] step2: user found by email:", !!user);
     if (user) {
       await d
         .update(users)
@@ -89,6 +115,7 @@ app.post("/", async (c) => {
 
   // 3) New account (no password).
   if (!user) {
+    console.log("[google-auth][DEBUG] step3: creating NEW account for", email);
     const id = newId();
     await d
       .insert(users)
@@ -106,6 +133,15 @@ app.post("/", async (c) => {
   }
 
   const { token, expiresAt } = await issueSession(user.id);
+  console.log(
+    "[google-auth][DEBUG] SUCCESS: session issued for user",
+    user.id,
+    "| email:",
+    user.email,
+    "| Set-Cookie length:",
+    sessionCookieHeader(token, expiresAt).length,
+    "(token value NOT logged)",
+  );
   const safeUser: SafeUser = {
     id: user.id,
     email: user.email,
