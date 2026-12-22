@@ -21,13 +21,26 @@ export default function LoginPage() {
   // server verifies it, resolves the user and sets the session cookie.
   const googleSignIn = async (idToken: string) => {
     setError(null);
+    // TEMP DIAGNOSTICS (2026-12-22): browser-console trace of the Google
+    // sign-in POST. Remove once the prod issue is fixed.
+    console.log(
+      "[google-login][DEBUG] sending POST /api/auth/google, id_token length:",
+      idToken.length,
+    );
     try {
       await apiFetch("/api/auth/google", {
         method: "POST",
         body: JSON.stringify({ idToken }),
       });
+      console.log("[google-login][DEBUG] POST ok, redirecting to /");
       router.replace("/");
     } catch (err) {
+      console.log(
+        "[google-login][DEBUG] POST failed:",
+        err instanceof ApiError
+          ? `HTTP ${err.status} ${JSON.stringify(err.body)}`
+          : String(err),
+      );
       const key =
         err instanceof ApiError ? String((err.body as { error?: string })?.error) : "";
       setError(t(key === "google_not_configured" ? "google_signin_unavailable" : "google_signin_failed"));
@@ -49,22 +62,47 @@ export default function LoginPage() {
   // sign-in through the same endpoint as the mobile client.
   useEffect(() => {
     const hash = window.location.hash;
+    // TEMP DIAGNOSTICS (2026-12-22): log what Google put in the fragment
+    // (truncated — the token itself is not printed in full).
+    console.log(
+      "[google-login][DEBUG] mount: URL fragment length",
+      hash.length,
+      "| head:",
+      hash.slice(0, 60),
+    );
     window.history.replaceState({}, "", window.location.pathname);
     if (hash.startsWith("#id_token=")) {
       const idToken = new URLSearchParams(hash.slice(1)).get("id_token");
+      console.log(
+        "[google-login][DEBUG] id_token parsed: length",
+        idToken ? idToken.length : 0,
+      );
       if (idToken) {
         // Google returns the nonce we sent in the ID token's `nonce` claim
         // (nonce is REQUIRED for response_type=id_token). Verify it before
         // POSTing — this also rejects a replayed/captured token.
         const expected = consumeGoogleNonce();
         const actual = extractNonceFromIdToken(idToken);
+        console.log(
+          "[google-login][DEBUG] nonce check: stored?",
+          !!expected,
+          "| in token?",
+          !!actual,
+          "| match:",
+          !!(expected && actual && expected === actual),
+        );
         if (expected && actual && expected === actual) {
           void googleSignIn(idToken);
         } else {
+          console.log("[google-login][DEBUG] nonce MISMATCH -> error toast");
           setError(t("google_signin_failed"));
         }
       }
     } else if (hash.startsWith("#error=")) {
+      console.log(
+        "[google-login][DEBUG] Google returned error:",
+        hash.slice(7, 100),
+      );
       setError(t("google_signin_failed"));
     }
     // Mount-only: the fragment is consumed once, then gone from the URL.
