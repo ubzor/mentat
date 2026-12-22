@@ -138,7 +138,15 @@
   register the full URL `https://mentat-kl34.vercel.app/login` under
   "Authorized redirect URIs". Mobile (native Play Services sign-in,
   configured with the SAME web client id via `webClientId`) is
-  unaffected. HYDRATION TRAP (fixed after the first implicit-flow deploy
+  unaffected. FRAGMENT FORMAT TRAP (hit in prod 2026-12-22 — web Google
+  login silently did nothing after the account pick): Google returns the
+  implicit-flow fragment as `#iss=https://accounts.google.com&id_token=<JWT>`
+  — the `iss` parameter comes FIRST, so `hash.startsWith("#id_token=")`
+  is FALSE and no branch of the login page's mount effect fires (no
+  POST, no toast, the page just sits on /login with the fragment
+  stripped). The login page therefore parses the WHOLE fragment with
+  `new URLSearchParams(hash.slice(1))` and reads `id_token` / `error` by
+  name. HYDRATION TRAP (fixed after the first implicit-flow deploy
   shipped a dead button): SSR has no `window.location`, so it renders
   `href="#"`; React's hydration compares but NEVER re-patches a mismatched
   `href`/`src` attribute (browsers normalize those URLs — the diff is

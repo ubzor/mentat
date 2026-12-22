@@ -71,37 +71,48 @@ export default function LoginPage() {
       hash.slice(0, 60),
     );
     window.history.replaceState({}, "", window.location.pathname);
-    if (hash.startsWith("#id_token=")) {
-      const idToken = new URLSearchParams(hash.slice(1)).get("id_token");
+    // Google returns the fragment as `#iss=<issuer>&id_token=<JWT>` — the
+    // `iss` parameter comes FIRST (observed in prod 2026-12-22), so we must
+    // NOT rely on the "#id_token=" prefix; parse the whole fragment.
+    // On failure Google sends `#error=<code>[&error_description=...]`.
+    const params = new URLSearchParams(hash.slice(1));
+    const idToken = params.get("id_token");
+    const googleError = params.get("error");
+    console.log(
+      "[google-login][DEBUG] fragment params: id_token?",
+      !!idToken,
+      "| error:",
+      googleError ?? "(none)",
+    );
+    if (idToken) {
       console.log(
         "[google-login][DEBUG] id_token parsed: length",
-        idToken ? idToken.length : 0,
+        idToken.length,
       );
-      if (idToken) {
-        // Google returns the nonce we sent in the ID token's `nonce` claim
-        // (nonce is REQUIRED for response_type=id_token). Verify it before
-        // POSTing — this also rejects a replayed/captured token.
-        const expected = consumeGoogleNonce();
-        const actual = extractNonceFromIdToken(idToken);
-        console.log(
-          "[google-login][DEBUG] nonce check: stored?",
-          !!expected,
-          "| in token?",
-          !!actual,
-          "| match:",
-          !!(expected && actual && expected === actual),
-        );
-        if (expected && actual && expected === actual) {
-          void googleSignIn(idToken);
-        } else {
-          console.log("[google-login][DEBUG] nonce MISMATCH -> error toast");
-          setError(t("google_signin_failed"));
-        }
+      // Google returns the nonce we sent in the ID token's `nonce` claim
+      // (nonce is REQUIRED for response_type=id_token). Verify it before
+      // POSTing — this also rejects a replayed/captured token.
+      const expected = consumeGoogleNonce();
+      const actual = extractNonceFromIdToken(idToken);
+      console.log(
+        "[google-login][DEBUG] nonce check: stored?",
+        !!expected,
+        "| in token?",
+        !!actual,
+        "| match:",
+        !!(expected && actual && expected === actual),
+      );
+      if (expected && actual && expected === actual) {
+        void googleSignIn(idToken);
+      } else {
+        console.log("[google-login][DEBUG] nonce MISMATCH -> error toast");
+        setError(t("google_signin_failed"));
       }
-    } else if (hash.startsWith("#error=")) {
+    } else if (googleError) {
       console.log(
         "[google-login][DEBUG] Google returned error:",
-        hash.slice(7, 100),
+        googleError,
+        params.get("error_description") ?? "",
       );
       setError(t("google_signin_failed"));
     }
