@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import { useLocale } from "@/components/locale-provider";
 import { googleAuthRedirectUrl } from "@/lib/google-oauth";
 
@@ -13,6 +14,19 @@ import { googleAuthRedirectUrl } from "@/lib/google-oauth";
  * returns to /login#id_token=<JWT>, which the login page turns into a
  * session (see lib/google-oauth.ts). No popup, no GIS script, no iframe —
  * nothing for the browser to block.
+ *
+ * HYDRATION TRAP (why the href comes from state, not an inline call):
+ * the SSR pass has no window.location, so it can only render href="#".
+ * React's hydration compares the DOM href with the client value but
+ * NEVER re-patches a mismatched href/src attribute (browsers normalize
+ * those URLs, so the diff is recorded and silently ignored — verified in
+ * react-dom 19.3.1: hydrateSanitizedAttribute → warnForPropDifference,
+ * no setAttribute, no console output). An inline
+ * `href={googleAuthRedirectUrl()}` therefore survives hydration as "#"
+ * and the button is dead — silently (this is what commit 17f4b50 shipped).
+ * Fix: SSR renders the slot WITHOUT the anchor; after hydration the
+ * effect sets the real URL and React creates the anchor through the
+ * normal update path, which DOES set attributes.
  *
  * If NEXT_PUBLIC_GOOGLE_CLIENT_ID_WEB is unset the button is hidden and
  * email/password remains the way in (same degradation rule as before).
@@ -49,16 +63,27 @@ interface GoogleSignInButtonProps {
 export function GoogleSignInButton({ text = "continue" }: GoogleSignInButtonProps) {
   const { t } = useLocale();
   const clientId = process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID_WEB ?? "";
+  const [href, setHref] = useState<string | null>(null);
+
+  // Post-hydration only — see the HYDRATION TRAP note above. By the time
+  // this effect runs, the DOM is fully hydrated and the anchor below is
+  // created by the normal update path (attributes are set correctly).
+  useEffect(() => {
+    setHref(googleAuthRedirectUrl());
+  }, []);
+
   if (!clientId) return null; // not configured → email/password only
 
   return (
     <div className="google-btn-slot">
-      <a className="google-btn" href={googleAuthRedirectUrl()}>
-        <GoogleLogo />
-        <span>
-          {text === "signup" ? t("signup_with_google") : t("continue_with_google")}
-        </span>
-      </a>
+      {href ? (
+        <a className="google-btn" href={href}>
+          <GoogleLogo />
+          <span>
+            {text === "signup" ? t("signup_with_google") : t("continue_with_google")}
+          </span>
+        </a>
+      ) : null}
     </div>
   );
 }

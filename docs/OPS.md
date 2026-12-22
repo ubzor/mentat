@@ -136,8 +136,19 @@
   JavaScript origins" in Google Console (`https://mentat-kl34.vercel.app`
   — added 2026-12-22). If Google answers `redirect_uri_mismatch`, also
   register the full URL `https://mentat-kl34.vercel.app/login` under
-  "Authorized redirect URIs". Mobile (native Play Services sign-in) is
-  unaffected by this change.
+  "Authorized redirect URIs". Mobile (native Play Services sign-in,
+  configured with the SAME web client id via `webClientId`) is
+  unaffected. HYDRATION TRAP (fixed after the first implicit-flow deploy
+  shipped a dead button): SSR has no `window.location`, so it renders
+  `href="#"`; React's hydration compares but NEVER re-patches a mismatched
+  `href`/`src` attribute (browsers normalize those URLs — the diff is
+  recorded in `serverDifferences` and silently ignored, verified in
+  react-dom 19.3.1 `hydrateSanitizedAttribute`; no console output). So
+  `components/google-button.tsx` renders the slot WITHOUT the anchor in
+  SSR and sets the real URL in `useEffect` after mount — the anchor is
+  then created by the normal update path, which DOES set attributes. If
+  you ever see "button click appends # and nothing else" again, that's
+  this trap.
 - **Secrets in this file / shell commands:** note that the agent's
   execution layer redacts known secrets (values from `.env.local`) inside
   shell command strings — `curl` commands with `demo1234` inline literally
