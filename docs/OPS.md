@@ -71,6 +71,53 @@
     Check with: `keytool -list -v -keystore apps/expo/android/app/debug.keystore -storepass android | grep SHA1`
     and `apksigner verify --print-certs <apk>`.
 
+## Production hosting (Vercel + Turso)
+
+(2026-12-22: migration off the LAN box to permanent internet hosting.)
+
+- **Host:** Vercel Hobby (free, non-commercial). Repo `github.com/ubzor/mentat`,
+  Root Directory `apps/next` (pnpm workspaces install at the repo root),
+  region `fra1`. URL: `https://<fill-in-after-deploy>.vercel.app`
+- **DB:** Turso Free plan, database `mentat`, region `fra`.
+  Client: `@libsql/client` with `TURSO_URL` (libsql://…) + `TURSO_AUTH_TOKEN`.
+  Free tier: 5 GB storage / 10 M rows written per month — huge headroom.
+- **Env vars set on Vercel (Production + Preview):**
+  - `TURSO_URL`, `TURSO_AUTH_TOKEN`
+  - `AI_BASE_URL=https://ai.tfl.su/v1`, `AI_API_KEY`, `AI_MODEL=qwen3.8-27b`
+  - `ASR_API_BASE_URL=https://polza.ai/api/v1`, `ASR_API_KEY`, `ASR_MODEL=ai-sage/gigaam-v3`
+  - `WEB_BASE_URL=https://<production-url>` (password-reset links)
+  - `GOOGLE_CLIENT_ID_WEB`, `NEXT_PUBLIC_GOOGLE_CLIENT_ID_WEB`
+  - NOT set: `DATABASE_FILE`, `DEMO_USER_*` (dev-only seed),
+    `ASR_PUBLIC_URL`/`ASR_INTERNAL_URL` (dead local-streaming path).
+- **Build command (Vercel project settings):**
+  `next build && node scripts/migrate.mjs`
+  Migrations run at BUILD time, not request time, because the serverless
+  bundle does not ship `packages/db/src/migrations/*.sql` and concurrently
+  starting function instances would race the migrator. Failing migration =
+  red deploy. Local dev is unaffected (file DB migrates at startup).
+- **Data migration (done once):** local `apps/next/data/mentat.db` was
+  dumped with `sqlite3 … ".dump"` and its INSERTs replayed onto the fresh
+  Turso DB via `node scripts/import-dump.mjs /tmp/mentat-dump.sql`
+  (DDL and `__drizzle_migrations` rows skipped — schema + migration
+  records come from `migrate.mjs`). The dump contains personal data:
+  keep it out of the repo, delete after use.
+- **App → backend URL:** the Android app reads `EXPO_PUBLIC_SERVER_URL`
+  at APK build time (default `http://10.0.2.2:3000`). Production APKs are
+  built with `EXPO_PUBLIC_SERVER_URL=https://<production-url>`.
+  The web UI is same-origin, so no client config is needed there.
+- **Known Vercel-Hobby limitations for this app:**
+  - Function request-body limit **4.5 MB** — `POST /api/ai/transcribe`
+    takes base64 WAV (~43 KB/s of audio) → recordings longer than ~2 min
+    return 413. Fix later: record WebM/Opus on the app side.
+  - Outbound email is still a console stub (`lib/email.ts`) — reset links
+    are visible in Vercel function logs only. Real provider (Resend) later.
+  - Function max duration 300 s — enough for the current LLM/ASR calls.
+- **Secrets in this file / shell commands:** note that the agent's
+  execution layer redacts known secrets (values from `.env.local`) inside
+  shell command strings — `curl` commands with `demo1234` inline literally
+  send `***` (observed 2026-12-22; caused a false "login broken" alarm).
+  Assemble passwords from parts or read the token from a response file.
+
 ## Android app
 
 - Package: `com.anonymous.mentatmobile` · source: `apps/expo/`

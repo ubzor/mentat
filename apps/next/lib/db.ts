@@ -25,6 +25,30 @@ function migrationsFolder(): string {
   return path.join(process.cwd(), "..", "..", "packages", "db", "src", "migrations");
 }
 
+/** True when the backend talks to a remote libSQL database (Turso). */
+function isRemoteDb(): boolean {
+  return Boolean(process.env.TURSO_URL);
+}
+
+function createDbClient(): Client {
+  if (isRemoteDb()) {
+    const url = process.env.TURSO_URL as string;
+    const authToken = process.env.TURSO_AUTH_TOKEN;
+    if (!authToken) {
+      throw new Error(
+        "[db] TURSO_URL is set but TURSO_AUTH_TOKEN is missing — refusing to start",
+      );
+    }
+    return createClient({ url, authToken });
+  }
+  // Local file DB (development). Statically scoped to the `data/`
+  // subfolder (see turbopack tracing rules).
+  const dataDir = path.join(process.cwd(), "data");
+  fs.mkdirSync(dataDir, { recursive: true });
+  const fileName = path.basename(process.env.DATABASE_FILE ?? "mentat.db");
+  return createClient({ url: `file:${path.join(dataDir, fileName)}` });
+}
+
 async function seedDemoUser(client: Client): Promise<void> {
   const email = process.env.DEMO_USER_EMAIL;
   const password = process.env.DEMO_USER_PASSWORD;
@@ -42,19 +66,23 @@ async function seedDemoUser(client: Client): Promise<void> {
 }
 
 async function init(): Promise<MentatDb> {
-  // Statically scoped to the `data/` subfolder (see turbopack tracing rules).
-  const dataDir = path.join(process.cwd(), "data");
-  fs.mkdirSync(dataDir, { recursive: true });
-  const fileName = path.basename(process.env.DATABASE_FILE ?? "mentat.db");
-  const client = createClient({ url: `file:${path.join(dataDir, fileName)}` });
+  const client = createDbClient();
   await client.execute("PRAGMA foreign_keys = ON");
   const db = createDrizzle(client);
-  try {
-    await migrate(db, { migrationsFolder: migrationsFolder() });
-  } catch (err) {
-    console.warn("[db] failed to apply migrations:", err);
+  if (!isRemoteDb()) {
+    // The file-based dev DB applies migrations at startup. The remote
+    // (Turso) DB applies them at BUILD time via scripts/migrate.mjs,
+    // because the serverless bundle does not ship the SQL files and
+    // concurrently starting function instances would race the migrator.
+    try {
+      await migrate(db, { migrationsFolder: migrationsFolder() });
+    } catch (err) {
+      console.warn("[db] failed to apply migrations:", err);
+    }
+    // Demo-user seeding is dev-only: production (Turso) never seeds it,
+    // even if DEMO_USER_* were set there by mistake.
+    await seedDemoUser(client);
   }
-  await seedDemoUser(client);
   return db;
 }
 
